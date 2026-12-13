@@ -259,7 +259,7 @@ async function ladeAlles(){await Promise.all([...ORDER.map(ladeTabelle),
  $('#loginRoot').innerHTML='';$('#appRoot').hidden=false;
  if(!RIGHTS.has('stammdaten')&&!RIGHTS.has('benutzer')){$('#dock').hidden=true;$('#conn').textContent='Angemeldet als '+p.name;$('#main').innerHTML=`<div class="note">Deine Rolle hat keinen Zugang zum Backoffice.</div><div class="bar"><a class="btn o" style="display:grid;place-items:center;text-decoration:none" href="./">Zur Einsatz-App</a><button class="btn" data-act="logout">Abmelden</button></div>`;return}
  try{await ladeAlles()}catch(e){$('#main').innerHTML=`<div class="note">Daten konnten nicht geladen werden: ${esc(dbErr(e))}</div><button class="btn o" onclick="location.reload()">Erneut versuchen</button>`;return}
- mode='db';$('#conn').textContent='Angemeldet als '+p.name+' · verbinde live …';renderAll();
+ mode='db';$('#dock').hidden=false;$('#conn').textContent='Angemeldet als '+p.name+' · verbinde live …';renderAll();
  const ch=sb.channel('bo-live');
  ORDER.forEach(c=>ch.on('postgres_changes',{event:'*',schema:'public',table:c},pl=>{if(pl.eventType==='DELETE')D[c].delete(pl.old.id);else D[c].set(pl.new.id,fromRow(c,pl.new));soon()}));
  ch.on('postgres_changes',{event:'*',schema:'public',table:'einstellungen'},pl=>{if(pl.new&&pl.new.key==='stammdaten'){CFG=pl.new.value;soon()}});
