@@ -41,7 +41,7 @@ create table if not exists personen (
   standort text references standorte(id) on update cascade on delete set null,
   tel text,                         -- Anzeige, z. B. "0151 555 2001"
   tel_login text unique,            -- automatisch: nur Ziffern im internationalen Format, z. B. "491515552001"
-  email text,
+  email text,                       -- nicht mehr benutzt: Anlage und Anmeldung nur per Handynummer
   aktiv boolean not null default true,
   notiz text,
   auth_user_id uuid unique references auth.users(id) on delete set null,
@@ -111,6 +111,8 @@ create table if not exists objekte (
   changed_by text
 );
 create index if not exists objekte_tour on objekte (tour, pos);
+-- Prioritätsobjekte prüft der Kontrollfahrer im laufenden Einsatz
+alter table objekte add column if not exists prio boolean default false;
 
 create table if not exists kontrollpunkte (
   id text primary key,
@@ -154,7 +156,8 @@ declare t text;
 begin
   foreach t in array array['einsatz_touren','kontrollfahrten','vorschlaege','faelle','schaeden',
                            'reklamationen','schluessel','einschaetzungen','bereitschaft',
-                           'nachrichten','fahrzeug_status','einsatz_status']
+                           'nachrichten','fahrzeug_status','einsatz_status',
+                           'objektkontrollen','objekt_hinweise']
   loop
     execute format('create table if not exists %I (
       id text primary key,
@@ -311,7 +314,11 @@ language sql stable security definer set search_path = public as $$
     when 'schluessel'       then meine_rolle() in ('fahrer','zentrale','admin')
     when 'schaeden'         then meine_rolle() in ('fahrer','werkstatt','einsatzleiter','gebietsleitung','admin')
     when 'fahrzeug_status'  then meine_rolle() in ('fahrer','werkstatt','einsatzleiter','gebietsleitung','admin')
-    when 'reklamationen'    then meine_rolle() in ('einsatzleiter','gebietsleitung','fahrer','zentrale','admin')
+    when 'reklamationen'    then meine_rolle() in ('einsatzleiter','gebietsleitung','kontrollfahrer','fahrer','zentrale','admin')
+    -- Prüfung der Prioritätsobjekte und Nacharbeit im laufenden Einsatz
+    when 'objektkontrollen' then meine_rolle() in ('kontrollfahrer','fahrer','einsatzleiter','gebietsleitung','admin')
+    -- Hinweise am Objekt für den nächsten Einsatz (bleiben nach Einsatzende erhalten)
+    when 'objekt_hinweise'  then meine_rolle() in ('kontrollfahrer','fahrer','einsatzleiter','gebietsleitung','admin')
     when 'nachrichten'      then ist_mitarbeiter()
     when 'einsatz_status'   then meine_rolle() in ('einsatzleiter','gebietsleitung','admin')
     else false end, false)
@@ -346,7 +353,7 @@ begin
 end $$;
 
 -- Einsatz abschließen: Momentaufnahme sichern, laufende Daten leeren.
--- Schäden, Fahrzeugstatus und Schlüssel bleiben erhalten.
+-- Schäden, Fahrzeugstatus, Schlüssel und Hinweise am Objekt bleiben erhalten.
 create or replace function einsatz_abschliessen(einsatz_name text) returns text
 language plpgsql security definer set search_path = public as $$
 declare eid text := to_char(now() at time zone 'Europe/Berlin', 'YYYY-MM-DD"_"HH24MI');
@@ -356,7 +363,8 @@ begin
     raise exception 'Nur die Gebietsleitung kann einen Einsatz abschließen' using errcode = '42501';
   end if;
   foreach t in array array['einsatz_touren','kontrollfahrten','vorschlaege','faelle',
-                           'reklamationen','einschaetzungen','bereitschaft','einsatz_status','nachrichten']
+                           'reklamationen','einschaetzungen','bereitschaft','einsatz_status','nachrichten',
+                           'objektkontrollen']
   loop
     execute format('select coalesce(jsonb_object_agg(id, data), ''{}''::jsonb) from %I', t) into part;
     snap := snap || jsonb_build_object(t, part);
@@ -367,6 +375,7 @@ begin
   delete from einsatz_touren; delete from kontrollfahrten; delete from vorschlaege;
   delete from faelle; delete from reklamationen; delete from einschaetzungen;
   delete from bereitschaft; delete from einsatz_status; delete from nachrichten;
+  delete from objektkontrollen;
   insert into protokoll (text, person_id) values ('Einsatz abgeschlossen: ' || coalesce(einsatz_name, eid), (ich()).id);
   return eid;
 end $$;
@@ -398,7 +407,8 @@ begin
   -- Laufender Einsatz: lesen alle Mitarbeiter, ändern nur über patch_doc
   foreach t in array array['einsatz_touren','kontrollfahrten','vorschlaege','faelle','schaeden',
                            'reklamationen','schluessel','einschaetzungen','bereitschaft',
-                           'nachrichten','fahrzeug_status','einsatz_status','einsaetze']
+                           'nachrichten','fahrzeug_status','einsatz_status','einsaetze',
+                           'objektkontrollen','objekt_hinweise']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists lesen on %I', t);
@@ -456,7 +466,8 @@ begin
                            'kontrollpunkte','einstellungen','protokoll',
                            'einsatz_touren','kontrollfahrten','vorschlaege','faelle','schaeden',
                            'reklamationen','schluessel','einschaetzungen','bereitschaft',
-                           'nachrichten','fahrzeug_status','einsatz_status']
+                           'nachrichten','fahrzeug_status','einsatz_status',
+                           'objektkontrollen','objekt_hinweise']
   loop
     begin
       execute format('alter publication supabase_realtime add table %I', t);
@@ -477,5 +488,6 @@ insert into rollen (id, name, ebene, geraet, rechte) values
  ('werkstatt','Werkstatt','M','beides','{werkstatt}'),
  ('tourenplanung','Tourenplanung','M','web','{stammdaten}'),
  ('buchhaltung','Buchhaltung','M','web','{abrechnung}'),
- ('admin','Administrator','F','web','{stammdaten,benutzer,ziele,bewertung}')
+ ('admin','Administrator','F','web','{stammdaten,benutzer,ziele,bewertung}'),
+ ('geschaeftsfuehrung','Geschäftsführung','F','beides','{wetter,bewertung}')
 on conflict (id) do nothing;

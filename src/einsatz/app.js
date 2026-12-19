@@ -11,8 +11,10 @@ const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slic
 const now = () => Date.now()
 
 // ---------- Feste Texte ----------
-const ROLE = { gl: 'Einsatzleiter', el: 'Gebietsleitung', kf: 'Kontrollfahrer', fa: 'Fahrer', ez: 'Einsatzzentrale', ws: 'Werkstatt', admin: 'Administrator' }
-const RC = { gebietsleitung: 'el', einsatzleiter: 'gl', kontrollfahrer: 'kf', fahrer: 'fa', zentrale: 'ez', werkstatt: 'ws' }
+const ROLE = { gl: 'Einsatzleiter', el: 'Gebietsleitung', kf: 'Kontrollfahrer', fa: 'Fahrer', ez: 'Einsatzzentrale', ws: 'Werkstatt', ceo: 'Geschäftsführung', admin: 'Administrator' }
+const RC = { gebietsleitung: 'el', einsatzleiter: 'gl', kontrollfahrer: 'kf', fahrer: 'fa', zentrale: 'ez', werkstatt: 'ws', geschaeftsfuehrung: 'ceo' }
+// Prioritätskontrolle: so viele Minuten nach dem Start der ersten Tour soll der Kontrollfahrer losfahren
+const PRIO_NACH = 60
 const ANS = { hindernis: ['Umfahren, Rest der Tour erledigen', 'Warten, Klärung läuft', 'Objekt auslassen, Kunde wird informiert'], zugang: ['Hausmeister kommt in 10 Minuten', 'Schlüssel wird angefordert, Objekt auslassen', 'Ruf mich an'], hilfe: ['Komme sofort', 'Kollege ist unterwegs', 'Ruf mich an'] }
 const FTYP = { hindernis: 'Hindernis', zugang: 'Kein Zugang', hilfe: 'Soforthilfe' }
 const STUFE = { vorwarnung: 'Vorwarnung', bereitschaft: 'Bereitschaft', einsatz: 'Verbindlicher Einsatzruf' }
@@ -80,7 +82,7 @@ function build() {
     const st = d.objs || {}
     const objs = (objByTour.get(t.id) || []).sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999)).map((o) => {
       const s = st[o.id] || {}
-      return { id: o.id, adr: o.adresse || '', plz: o.plz || '', kunde: kunden.get(o.kunde)?.name || '', fl: o.flaeche || '', hin: o.hinweis || '', frist: o.frist || fristDefault(), foto: o.foto !== false, sign: !!o.unterschrift, st: s.st || 'offen', nw: s.nw || null }
+      return { id: o.id, adr: o.adresse || '', plz: o.plz || '', kunde: kunden.get(o.kunde)?.name || '', fl: o.flaeche || '', hin: o.hinweis || '', frist: o.frist || fristDefault(), foto: o.foto !== false, sign: !!o.unterschrift, prio: !!o.prio, taet: o.taet || 'beides', st: s.st || 'offen', nw: s.nw || null }
     })
     return { id: t.code || t.id, dbId: t.id, st: t.standort, g: t.standort, art: t.art || 'Maschine', fa: d.fa || t.fahrer || NONE, fz: d.fz || t.fahrzeug || null, _fa: t.fahrer || NONE, _fz: t.fahrzeug || null, soll: t.soll || 12, objs, emp: d.emp || null, ruf: d.ruf || null, phase: d.phase || 'ruhe', ankAt: d.ankAt || null, startAt: d.startAt || null, endAt: d.endAt || null, kein: !!d.kein, nachOk: d.nachOk || null, vors: d.vors || null }
   })
@@ -88,9 +90,10 @@ function build() {
   const perG = (c) => Object.fromEntries(Object.keys(GEB).map((g) => { const d = DD[c].get(g); return [g, d && Object.keys(d).length ? d : null] }))
   const old = S || {}
   S = {
-    role: old.role, gl: old.gl, kfp: old.kfp, fa: old.fa, wsp: old.wsp, elp: old.elp, ezp: old.ezp,
+    role: old.role, gl: old.gl, kfp: old.kfp, fa: old.fa, wsp: old.wsp, elp: old.elp, ezp: old.ezp, ceop: old.ceop,
     tours, fz,
     kf: arr('kontrollfahrten').map((k) => ({ checks: {}, fotos: {}, seen: {}, ...k })),
+    okon: arr('objektkontrollen'), hin: arr('objekt_hinweise'),
     vors: arr('vorschlaege'), faelle: arr('faelle'), schaeden: arr('schaeden'), rek: arr('reklamationen'), keys: arr('schluessel'), msgs: arr('nachrichten'),
     ein: perG('einschaetzungen'), bereit: perG('bereitschaft'),
     ziele: cfgv('ziele') || CFG.ziele || { reakt: 30, tol: 10 },
@@ -116,6 +119,8 @@ function persist() {
   arrSync('reklamationen', S.rek)
   arrSync('schluessel', S.keys)
   arrSync('nachrichten', S.msgs)
+  arrSync('objektkontrollen', S.okon)
+  arrSync('objekt_hinweise', S.hin)
   const gSync = (c, o) => { const m = new Map(); Object.keys(GEB).forEach((g) => m.set(g, o[g] || {})); diffSync(c, m) }
   gSync('einschaetzungen', S.ein)
   gSync('bereitschaft', S.bereit)
@@ -131,7 +136,7 @@ const log = (t) => {
 const T = (id) => S.tours.find((t) => t.id === id)
 const FZ = (id) => S.fz.find((f) => f.id === id)
 const nm = (id) => (P[id] ? P[id].n : '–')
-const meId = () => (S.role === 'gl' ? S.gl : S.role === 'kf' ? S.kfp : S.role === 'fa' ? S.fa : S.role === 'ws' ? S.wsp : S.role === 'el' ? S.elp : S.role === 'ez' ? S.ezp : ME.id)
+const meId = () => (S.role === 'gl' ? S.gl : S.role === 'kf' ? S.kfp : S.role === 'fa' ? S.fa : S.role === 'ws' ? S.wsp : S.role === 'el' ? S.elp : S.role === 'ez' ? S.ezp : S.role === 'ceo' ? S.ceop || ME.id : ME.id)
 const myGeb = () => P[meId()] && P[meId()].g
 const gn = (g) => (GEB[g] ? GEB[g].n : '–')
 const fmtT = (v) => (v == null ? '–' : Number(v).toFixed(1).replace('.', ',').replace('-', '−'))
@@ -247,8 +252,26 @@ function routeSch(t, dr) {
 
 // ---------- Ansichten ----------
 function rufZeit(r) { return !r ? '' : r.stufe === 'einsatz' ? (r.zeit === 'sofort' ? 'Sofort' : 'Start ' + r.zeit + ' Uhr') : 'Bereithalten ' + r.zeit + (r.bis ? ' bis ' + r.bis : '') + ' Uhr' }
-function cfgTxt(c) { return `${TAET[c.taet]} · ${c.zeit === 'sofort' ? 'sofort' : 'Start ' + c.zeit + ' Uhr'} · ${c.start === 'hub' ? 'am Standort' : 'am ersten Objekt'} · nach dem Einsatz: ${NACH[c.nach]}` }
+function cfgTxt(c) { return `${TAET[c.taet]} · ${c.zeit === 'sofort' ? 'sofort' : 'Start ' + c.zeit + ' Uhr'} · ${c.start === 'hub' ? 'am Standort' : 'am ersten Objekt'} · nach dem Einsatz: ${NACH[c.nach]}${c.note ? ' · Hinweis: ' + c.note : ''}` }
 function belTxt(t, r) { return r && r.taet === 'fegen' ? 'Nein, nur fegen' : t.art === 'Hand' ? 'Ja, Handstreuer füllen' : 'Ja, Streuer füllen' }
+// Tätigkeit am Objekt: der Einsatzruf legt sie fest, die vertragliche Leistung des Objekts kann sie einschränken
+const objTaet = (o, r) => { const rt = (r && r.taet) || 'beides'; return rt === 'beides' ? o.taet || 'beides' : rt }
+const hinOffen = (oid) => S.hin.filter((h) => h.obj === oid && h.status === 'offen')
+// Auftrag des Fahrers, so wie Einsatzleiter oder Gebietsleitung ihn beim Ruf festgelegt haben
+function auftrag(t, r) {
+  const hub = STO[t.st] ? STO[t.st].hub : '', abw = t.objs.filter((o) => objTaet(o, r) !== r.taet).length, pr = t.objs.filter((o) => o.prio).length, hs = t.objs.filter((o) => hinOffen(o.id).length).length
+  return [
+    ['Wann', rufZeit(r)],
+    ['Wo starten', r.start === 'hub' ? 'Am Standort · ' + hub : 'Direkt am ersten Objekt · ' + (t.objs[0] ? t.objs[0].adr : '–')],
+    ['Tätigkeit', TAET[r.taet] + (abw ? ` · bei ${abw} Objekt${abw > 1 ? 'en' : ''} laut Vertrag weniger, steht am Objekt` : '')],
+    ['Vorher beladen', belTxt(t, r)],
+    ['Nach dem Einsatz', NACH[r.nach] || 'Nichts'],
+    ...(r.note ? [['Hinweis der Leitung', r.note]] : []),
+    ['Objekte', `${t.objs.length} Objekte${pr ? ` · ${pr} davon prüft der Kontrollfahrer` : ''}`],
+    ...(hs ? [['Achtung', `${hs} Objekt${hs > 1 ? 'e' : ''} mit Reklamation vom letzten Einsatz`]] : []),
+  ]
+}
+const auftragHtml = (t, r) => `<ul class="auftrag">${auftrag(t, r).map(([k, v]) => `<li><b>${esc(k)}</b><span>${esc(v)}</span></li>`).join('')}</ul>`
 const kfPts = (k) => k.sts.flatMap((s) => KOBJ[s] || [])
 const kfDone = (k) => kfPts(k).filter((o) => k.checks[o] && k.fotos && k.fotos[o]).length
 const telBtn = (id, cls) => (P[id] && P[id].tel ? `<a class="btn${cls ? ' ' + cls : ''}" style="display:grid;place-items:center;text-decoration:none" href="tel:${esc(P[id].tel.replace(/[^\d+]/g, ''))}">${esc(first(id))} anrufen · ${esc(P[id].tel)}</a>` : '')
@@ -304,7 +327,7 @@ function viewEL() {
   return head + (tab !== 'lage' ? `<button class="btn" data-act="elTab:lage">← Zurück zur Lage</button>` : '') + body
 }
 
-function viewKF() {
+function viewKFpunkte() {
   const id = S.kfp, mine = S.kf.filter((k) => k.kf === id), open = mine.filter((k) => k.status !== 'befund').pop()
   if (!open) return `<div class="hero"><div class="k">Kontrollfahrer · Standort ${esc(gn(P[id] && P[id].g))}</div><h2>Keine offene Kontrollfahrt</h2><p>Sobald der Einsatzleiter oder die Gebietsleitung eine Kontrollfahrt anfragt, erscheint sie hier mit deinen ${(KOBJ[P[id] && P[id].g] || []).length} Kontrollpunkten.</p></div>` + warnCard(P[id] && P[id].g) + `</div>` + kfSection(mine)
   const pts = open.sts.flatMap((s) => (KOBJ[s] || []).map((o) => [s, o]))
@@ -319,6 +342,88 @@ function viewKF() {
  ${cur && doneN === pts.length ? `<button class="btn o big" data-act="kfBefund" data-arg="${open.id}">Befund senden</button>` : ''}</section>`
 }
 
+// ---------- Prioritätskontrolle und Nacharbeit (Kontrollfahrer) ----------
+const OKST = { ok: ['gruen', 'In Ordnung'], offen: ['rot', 'Nacharbeit läuft'], bearbeitet: ['gelb', 'Nacharbeit prüfen'], freigegeben: ['gruen', 'Nacharbeit freigegeben'], reklamation: ['lila', 'Reklamation'] }
+const kfSts = (id) => { const g = P[id] && P[id].g; return g ? [g] : Object.keys(GEB) }
+const lastR = (k) => (k.runden && k.runden.length ? k.runden[k.runden.length - 1] : {})
+const okObj = (k) => { const t = T(k.tour); return (t && t.objs.find((x) => x.id === k.obj)) || { adr: '–', kunde: '', fl: '' } }
+// Tourenübergreifende Kontrollroute aus den Prioritätsobjekten der Touren, die draußen sind oder waren
+function prioRoute(id) {
+  const sts = kfSts(id), tours = S.tours.filter((t) => sts.includes(t.g) && t.startAt && (t.phase === 'aktiv' || t.phase === 'fertig'))
+  const geprueft = (o) => S.okon.some((k) => k.obj === o.id)
+  const items = tours.flatMap((t) => t.objs.filter((o) => o.prio).map((o) => ({ t, o })))
+  const offen = items.filter(({ o }) => o.st === 'erledigt' && !geprueft(o)).sort((a, b) => ((a.o.nw && a.o.nw.at) || 0) - ((b.o.nw && b.o.nw.at) || 0))
+  const spaeter = items.filter(({ t, o }) => o.st === 'offen' && t.phase === 'aktiv'), fertig = items.filter(({ o }) => geprueft(o))
+  const aktiv = tours.filter((t) => t.phase === 'aktiv'), t0 = aktiv.length ? Math.min(...aktiv.map((t) => t.startAt)) : null
+  return { sts, tours, offen, spaeter, fertig, t0, due: t0 ? t0 + PRIO_NACH * MIN : null }
+}
+function prioHtml(id, pr, lead) {
+  if (!pr.tours.length) return ''
+  const mine = S.okon.filter((k) => k.kf === id), nx = pr.offen[0], late = pr.due && now() >= pr.due, first = pr.tours.filter((t) => t.phase === 'aktiv').sort((a, b) => a.startAt - b.startAt)[0]
+  let head
+  if (!pr.due) head = `<h2>Alle Touren sind zurück</h2><p>Prioritätsobjekte beendeter Touren kannst du noch prüfen. Ein Mangel wird dann als Reklamation erfasst.</p>`
+  else if (!late) head = `<h2>Kontrollroute ab ${hm(pr.due)} Uhr</h2><p>Eine Stunde nach dem Start der ersten Tour (${esc(first.id)} um ${hm(pr.t0)} Uhr). Bis dahin sammelt die App die Prioritätsobjekte, die die Touren schon erledigt haben. Du kannst auch schon vorher losfahren.</p>`
+  else if (!mine.length) head = `<h2>Bitte jetzt losfahren</h2><p>Die Touren sind seit ${esc(ago(pr.t0).replace('vor ', ''))} draußen. Fahr die Prioritätsobjekte ab, die schon erledigt sind.</p>`
+  else head = `<h2>Kontrollroute läuft</h2><p>${mine.length} geprüft · ${pr.offen.length} erledigt und noch zu prüfen · ${pr.spaeter.length} noch nicht angefahren.</p>`
+  const nxt = nx ? `<div class="card"><div class="sh"><h3>Nächstes: ${esc(nx.o.adr)}</h3>${pill(nx.t.phase === 'aktiv' ? ['gruen', 'Tour aktiv'] : ['grau', 'Tour beendet'])}</div><span>Tour ${esc(nx.t.id)} · ${esc(nm(nx.t.fa))} · erledigt ${hm(nx.o.nw.at)} Uhr</span><span>${esc(nx.o.kunde)}${nx.o.fl ? ' · ' + esc(nx.o.fl) : ''}</span><a class="btn" style="display:grid;place-items:center;text-decoration:none" href="${navUrl(nx.o)}" target="_blank" rel="noopener">Navigation starten</a><button class="btn o big" data-act="okCheck" data-arg="${esc(nx.t.id + '|' + nx.o.id)}">Objekt prüfen</button></div>` : `<p><b>${pr.spaeter.length ? 'Gerade ist kein erledigtes Prioritätsobjekt offen.' : 'Alle Prioritätsobjekte geprüft.'}</b>${pr.spaeter.length ? ' Sobald eine Tour eins erledigt, erscheint es hier.' : ''}</p>`
+  const row = ({ t, o }, i, right) => `<button class="kfrow" data-act="okCheck" data-arg="${esc(t.id + '|' + o.id)}"><span class="num${right ? ' d' : ''}">${i + 1}</span><span><b>${esc(o.adr)}</b><br><span class="muted">Tour ${esc(t.id)} · ${esc(nm(t.fa))}${t.phase === 'fertig' ? ' · Tour beendet' : ''}</span></span><span class="muted">${right || (o.st === 'erledigt' ? 'erledigt ' + hm(o.nw.at) : 'noch nicht angefahren')}</span></button>`
+  const okOf = (o) => S.okon.filter((k) => k.obj === o.id).pop()
+  const list = pr.offen.map((x, i) => row(x, i)).join('') + pr.spaeter.map((x, i) => row(x, pr.offen.length + i)).join('') + pr.fertig.map((x, i) => row(x, pr.offen.length + pr.spaeter.length + i, OKST[okOf(x.o).status][1])).join('')
+  return `<div class="${lead ? 'hero' : 'card'}"><div class="k">Prioritätskontrolle · ${esc(pr.sts.map(gn).join(', '))} · ${pr.tours.filter((t) => t.phase === 'aktiv').length} Touren draußen</div>${head}${nxt}<button class="btn" data-act="okPick">Anderes Objekt einer Tour prüfen</button></div>
+  <section class="sec"><div class="sh"><h2>Kontrollroute</h2><span>tourenübergreifend · ${pr.offen.length + pr.spaeter.length + pr.fertig.length} Prioritätsobjekte</span></div><div class="card" style="gap:0;padding:4px 16px">${list || '<span class="muted">Die Touren haben keine Prioritätsobjekte. Im Backoffice am Objekt „Prioritätsobjekt“ anhaken.</span>'}</div></section>`
+}
+// Nacharbeiten, die der Kontrollfahrer angestoßen hat
+function naReview(id) {
+  const ks = S.okon.filter((k) => k.kf === id && (k.status === 'bearbeitet' || k.status === 'offen')); if (!ks.length) return ''
+  return `<section class="sec"><div class="sh"><h2>Nacharbeiten</h2><span>${ks.filter((k) => k.status === 'bearbeitet').length} zur Freigabe</span></div><div class="list">${ks.map((k) => {
+    const o = okObj(k), r = lastR(k), t = T(k.tour)
+    return `<div class="card"><div class="sh"><h3>${esc(o.adr)}</h3>${pill(OKST[k.status])}</div><span class="muted">Tour ${esc(k.tour)} · ${esc(nm(t && t.fa))}${k.runden.length > 1 ? ' · ' + k.runden.length + '. Runde' : ''} · eingefordert ${hm(r.at)} Uhr</span><span>${esc(r.text)}</span>${k.status === 'bearbeitet' ? `<div class="pair"><figure>${r.foto ? `<img ${fsrc(r.foto, 'Foto vom Mangel')}>` : ''}<figcaption>Mangel · ${hm(r.at)}</figcaption></figure><figure><img ${fsrc(r.antwort.foto, 'Foto nach der Nacharbeit')}><figcaption>Nach der Nacharbeit · ${hm(r.antwort.at)}</figcaption></figure></div>${r.antwort.note ? `<span>${esc(nm(r.antwort.by))}: ${esc(r.antwort.note)}</span>` : ''}<div class="btns"><button class="btn o" data-act="naFrei" data-arg="${k.id}">Freigeben, erledigt</button><button class="btn" data-act="naMehr" data-arg="${k.id}">Weitere Nacharbeit</button></div>` : `<span class="muted">${esc(first(t && t.fa))} muss als Nächstes zurück. Du bekommst dann ein Foto.</span>`}</div>`
+  }).join('')}</div></section>`
+}
+function viewKF() {
+  const id = S.kfp, open = S.kf.filter((k) => k.kf === id && k.status !== 'befund').pop(), pr = prioRoute(id)
+  if (!open && pr.tours.length) return naReview(id) + prioHtml(id, pr, true) + kfSection(S.kf.filter((k) => k.kf === id))
+  return naReview(id) + viewKFpunkte() + prioHtml(id, pr, false)
+}
+function naNeu(t, o, text, foto) {
+  const kf = meId(); S.okon.push({ id: uid('na'), tour: t.id, obj: o.id, kf, at: now(), status: 'offen', runden: [{ at: now(), by: kf, text, foto, antwort: null }] })
+  msg(t.fa, 'Kontrollfahrer · ' + nm(kf), 'Nacharbeit: ' + o.adr, text + ' · Fahr jetzt als Nächstes zurück zu diesem Objekt.')
+  log(`${nm(kf)} fordert Nacharbeit von ${t.id} an ${o.adr}: ${text}`); toast('Nacharbeit an ' + nm(t.fa) + ' · kommt als nächstes Objekt')
+}
+// Tour nicht mehr aktiv: Reklamation im System und Hinweis für den nächsten Einsatz an diesem Objekt
+function rekAusKontrolle(t, o, text, foto, k) {
+  const kf = meId(), r = rekNeu(t, o.id, text, { foto, quelle: 'kontrolle' })
+  S.hin.push({ id: uid('h'), obj: o.id, adr: o.adr, tour: t.id, text, foto, by: kf, at: now(), status: 'offen' })
+  if (k) { k.status = 'reklamation'; k.rek = r.id } else S.okon.push({ id: uid('ok'), tour: t.id, obj: o.id, kf, at: now(), status: 'reklamation', rek: r.id, runden: [{ at: now(), by: kf, text, foto, antwort: null }] })
+  toast('Reklamation angelegt · ' + nm(t.fa) + ' sieht sie beim nächsten Einsatz an diesem Objekt')
+}
+function naHero(t, k) {
+  const o = okObj(k), r = lastR(k)
+  return `<div class="hero"><div class="k">Nacharbeit${k.runden.length > 1 ? ' · ' + k.runden.length + '. Runde' : ''} · Kontrollfahrer ${esc(nm(k.kf))} · ${hm(r.at)}</div><h2>Zurück zu ${esc(o.adr)}</h2><p>Dieses Objekt ist jetzt dein nächstes und lässt sich nicht nach hinten schieben.</p><div class="alarm"><b class="t">Das muss nachgearbeitet werden</b><span>${esc(r.text)}</span>${r.foto ? `<img class="thumb" ${fsrc(r.foto, 'Foto vom Mangel')}>` : ''}</div><a class="btn" style="display:grid;place-items:center;text-decoration:none" href="${navUrl(o)}" target="_blank" rel="noopener">Navigation starten</a>${slider('naDone', k.id, 'Nacharbeit erledigt, Foto senden')}</div>`
+}
+const hinHtml = (hs) => `<div class="alarm"><b class="t">Reklamation vom letzten Einsatz</b>${hs.map((h) => `<span>${new Date(h.at).toLocaleDateString('de-DE')} · ${esc(nm(h.by))}: ${esc(h.text)}</span>${h.foto ? `<img class="thumb" ${fsrc(h.foto, 'Foto vom Mangel')}>` : ''}`).join('')}<span>Bitte diesmal genau auf diese Fläche achten.</span></div>`
+function okonTour(t) {
+  const ks = S.okon.filter((k) => k.tour === t.id); if (!ks.length) return ''
+  return `<div><span class="lbl">Kontrolle der Prioritätsobjekte</span><div class="list">${ks.map((k) => `<div class="card"><div class="sh"><b>${esc(okObj(k).adr)}</b>${pill(OKST[k.status])}</div><span class="muted">${esc(nm(k.kf))} · ${hm(k.at)}${lastR(k).text ? ' · ' + esc(lastR(k).text) : ''}</span></div>`).join('')}</div></div>`
+}
+
+// ---------- Geschäftsführung: nur Information ----------
+const unterwegs = (t) => ['zugesagt', 'angekommen', 'aktiv'].includes(t.phase)
+function ceoSt(g, E) {
+  const gt = S.tours.filter((t) => t.g === g), r = evalE(E, [g]), e = S.ein[g], k = S.kf.filter((x) => x.sts[0] === g).pop(), rk = S.rek.filter((x) => T(x.tour) && T(x.tour).g === g && x.status !== 'erledigt').length
+  return `<button class="stc" data-act="ceoView" data-arg="${g}"><div class="sh"><h3>${esc(gn(g))}</h3>${r.note == null ? pill(['grau', 'Note offen']) : pill([nCol(r.note), 'Note ' + fmtN(r.note)])}</div><span class="pm">Einschätzung: ${e ? esc(e.stufe) : 'keine'} · Kontrolle: ${k ? (k.status === 'befund' ? 'Befund ' + esc(k.befund.belag) : 'läuft') : 'keine'} · ${rk} Reklamation${rk === 1 ? '' : 'en'} offen</span><div class="cnt"><span><b>${gt.length}</b>Touren</span><span><b>${gt.filter((t) => t.ruf && t.ruf.stufe === 'einsatz').length}</b>gerufen</span><span><b>${gt.filter(unterwegs).length}</b>unterwegs</span><span><b>${gt.filter((t) => t.phase === 'fertig').length}</b>fertig</span></div></button>`
+}
+function viewCEO() {
+  const gs = Object.keys(GEB), ts = S.tours, ger = ts.filter((t) => t.ruf && t.ruf.stufe === 'einsatz'), akt = ts.filter(unterwegs), fer = ts.filter((t) => t.phase === 'fertig'), E = liveE(), all = evalE(E, gs)
+  const objs = ger.reduce((a, t) => a + t.objs.length, 0), done = ger.reduce((a, t) => a + t.objs.filter((o) => o.st === 'erledigt').length, 0)
+  return `<div class="hero"><div class="k">Geschäftsführung · Gesamtlage aller Standorte</div><h2>${ger.length ? `${akt.length} von ${ger.length} gerufenen Touren unterwegs` : 'Gerade läuft kein Einsatz'}</h2><p>${ger.length ? `${done} von ${objs} Objekten erledigt · ${fer.length} Touren fertig · Gesamtnote ${all.note == null ? 'noch offen' : fmtN(all.note) + ' (' + NOTE[Math.round(all.note)] + ')'}` : 'Sobald ein Einsatz ausgerufen ist, siehst du hier Fortschritt und Bewertung je Standort.'}</p><p>Diese Ansicht ist nur zur Information. Entschieden und gesteuert wird von Gebietsleitung und Einsatzleitern.</p></div>`
+    + tilesHtml([[ger.length, 'Touren gerufen'], [akt.length, 'unterwegs'], [S.rek.filter((r) => r.status !== 'erledigt').length, 'Reklamationen offen'], [S.okon.filter((k) => k.status === 'offen' || k.status === 'bearbeitet').length, 'Nacharbeiten offen']])
+    + warnCard(null) + '</div>'
+    + `<section class="sec"><div class="sh"><h2>Standorte</h2><span>antippen für Details</span></div><div class="list">${gs.map((g) => ceoSt(g, E)).join('') || '<div class="empty">Noch keine Standorte angelegt.</div>'}</div></section>`
+    + `<section class="sec"><div class="sh"><h2>Bewertung des Einsatzes</h2><span>alle Standorte</span></div>${evalView(gs)}</section>`
+    + logSec()
+}
+
 function myTours() { return S.tours.filter((t) => t.fa === S.fa) }
 function viewFA() {
   const ts = myTours(), t = ts.find((x) => x.ruf && x.phase !== 'fertig') || ts.find((x) => x.phase === 'fertig') || ts[0]
@@ -326,22 +431,23 @@ function viewFA() {
   if (!t) return waitCards() + `<div class="empty">Dir ist gerade keine Tour zugeordnet.</div>` + msgSec()
   const r = t.ruf, fz = FZ(t.fz)
   const meta = r ? `${esc(nm(r.by))}${r.abg ? ', abgestimmt mit ' + esc(nm(r.abg.by)) : r.eigen ? ', ohne Rückmeldung der Gebietsleitung' : ''}` : ''
-  const kvs = `<div class="row2"><div class="kv"><b>Wann</b><span>${esc(rufZeit(r))}</span></div><div class="kv"><b>Tätigkeit</b><span>${esc(TAET[r && r.taet] || '')}</span></div><div class="kv"><b>Vorher beladen</b><span>${esc(belTxt(t, r))}</span></div><div class="kv"><b>Nach dem Einsatz</b><span>${esc(NACH[r && r.nach] || 'Nichts')}</span></div></div>`
+  const kvs = `<div class="row2"><div class="kv"><b>Wann</b><span>${esc(rufZeit(r))}</span></div><div class="kv"><b>Tätigkeit</b><span>${esc(TAET[r && r.taet] || '')}</span></div><div class="kv"><b>Vorher beladen</b><span>${esc(belTxt(t, r))}</span></div><div class="kv"><b>Nach dem Einsatz</b><span>${esc(NACH[r && r.nach] || 'Nichts')}</span></div></div>${r && r.note ? `<p><b>Hinweis der Leitung:</b> ${esc(r.note)}</p>` : ''}`
   const hub = STO[t.st] ? STO[t.st].hub : ''
   if (!r) h = `<div class="hero"><div class="k">Deine Tour ${esc(t.id)}</div><h2>Kein Einsatz</h2><p>${esc(gn(t.st))} · ${esc(t.art)} · ${t.objs.length} Objekte. Wenn du gerufen wirst, erscheint der Ruf hier.</p></div>`
   else if (r.stufe !== 'einsatz' && t.phase === 'ruhe') h = `<div class="hero"><div class="k">${esc(STUFE[r.stufe])} · ${esc(nm(r.by))} · ${hm(r.at)}</div><h2>${r.stufe === 'vorwarnung' ? 'Einsatz möglich' : 'Halte dich bereit'}</h2><p><b>${esc(rufZeit(r))}</b> · Tour ${esc(t.id)}, ${esc(TAET[r.taet])}. ${r.stufe === 'vorwarnung' ? 'Noch keine Pflicht zu reagieren.' : 'Bitte erreichbar und startklar sein.'}</p>${r.antwort ? `<p><b>${r.stufe === 'vorwarnung' ? 'Gelesen' : 'Bereitschaft bestätigt'}</b> um ${hm(r.antAt)}.</p>` : `<button class="btn o big" data-act="rufAck" data-arg="${esc(t.id)}">${r.stufe === 'vorwarnung' ? 'Gelesen' : 'Bin bereit'}</button>`}</div>`
-  else if (r.stufe === 'einsatz' && !r.antwort) h = `<div class="hero" style="padding:14px"><div class="swipe" data-swipe="${esc(t.id)}"><span class="stamp" id="stamp"></span><div class="k">Verbindlicher Einsatzruf · ${hm(r.at)}</div><p style="color:var(--mute);font-size:14px">${meta}</p><h2>Tour ${esc(t.id)} · ${esc(TAET[r.taet])}</h2><p><b>${r.zeit === 'sofort' ? 'Sofort losfahren' : 'Start ' + esc(r.zeit) + ' Uhr'}</b> ${r.start === 'hub' ? 'am ' + esc(hub) : 'direkt am ersten Objekt: ' + esc(t.objs[0] ? t.objs[0].adr : '')}. ${t.objs.length} Objekte.</p><p>Vorher beladen: ${esc(belTxt(t, r))} · Danach: ${esc(NACH[r.nach])}</p><div class="hint"><span>← Nicht verfügbar</span><span>Zusagen →</span></div></div><div class="btns"><button class="btn" data-act="rufNein" data-arg="${esc(t.id)}">Nicht verfügbar</button><button class="btn o" data-act="rufJa" data-arg="${esc(t.id)}">Zusagen</button></div></div>`
+  else if (r.stufe === 'einsatz' && !r.antwort) h = `<div class="hero" style="padding:14px"><div class="swipe" data-swipe="${esc(t.id)}"><span class="stamp" id="stamp"></span><div class="k">Verbindlicher Einsatzruf · ${hm(r.at)}</div><p style="color:var(--mute);font-size:14px">${meta}</p><h2>Tour ${esc(t.id)} · ${esc(TAET[r.taet])}</h2><p><b>${r.zeit === 'sofort' ? 'Sofort losfahren' : 'Start ' + esc(r.zeit) + ' Uhr'}</b> ${r.start === 'hub' ? 'am ' + esc(hub) : 'direkt am ersten Objekt: ' + esc(t.objs[0] ? t.objs[0].adr : '')}. ${t.objs.length} Objekte.</p><span class="lbl">Dein Auftrag</span>${auftragHtml(t, r)}<div class="hint"><span>← Nicht verfügbar</span><span>Zusagen →</span></div></div><div class="btns"><button class="btn" data-act="rufNein" data-arg="${esc(t.id)}">Nicht verfügbar</button><button class="btn o" data-act="rufJa" data-arg="${esc(t.id)}">Zusagen</button></div></div>`
   else if (r.antwort === 'nein') h = `<div class="hero"><div class="k">Tour ${esc(t.id)}</div><h2>Als nicht verfügbar gemeldet</h2><p>Die Leitung sieht das und ruft jemand anderen.</p><button class="btn" data-act="rufUndo" data-arg="${esc(t.id)}">Doch verfügbar</button></div>`
   else if (t.phase === 'zugesagt') h = `<div class="hero"><div class="k">Zugesagt · Tour ${esc(t.id)}</div><h2>${r.start === 'hub' ? 'Fahr zum Standort' : 'Fahr zum ersten Objekt'}</h2>${kvs}<p>${esc(r.start === 'hub' ? hub : t.objs[0] ? t.objs[0].adr : '')}</p>${slider('angekommen', t.id, 'Ich bin angekommen')}</div>`
   else if (t.phase === 'angekommen') { const m = fz ? D.master.fahrzeuge.get(fz.id) : null; h = `<div class="hero"><div class="k">Angekommen · Tour ${esc(t.id)}</div><h2>${r.start === 'hub' ? 'Vorbereitung am Standort' : 'Bereit am ersten Objekt'}</h2>${r.start === 'hub' ? `<div class="row2"><div class="kv"><b>Schließfach</b><span>${esc((m && m.fach) || '–')}</span></div><div class="kv"><b>Code</b><span>${esc((m && m.code) || '–')}</span></div><div class="kv"><b>Fahrzeug</b><span>${esc(fz ? fz.kz : '–')}</span></div><div class="kv"><b>Beladen</b><span>${esc(belTxt(t, r))}</span></div></div>${t.kein ? '<p><b>Dein Fahrzeug ist gesperrt.</b> Warte auf ein Ersatzfahrzeug vom Einsatzleiter.</p>' : ''}` : `<p>Vorher beladen: ${esc(belTxt(t, r))}</p>`}${t.kein ? '' : slider('start', t.id, 'Tour starten')}</div>` }
   else if (t.phase === 'aktiv') {
-    const o = t.objs.find((x) => x.st === 'offen'), i = t.objs.indexOf(o), d = t.objs.filter((x) => x.st !== 'offen').length
-    if (!o) h = `<div class="hero"><div class="k">Tour ${esc(t.id)} · alle Objekte angefahren</div><h2>Tour abschließen</h2><p>${t.objs.filter((x) => x.st === 'erledigt').length} von ${t.objs.length} bearbeitet · ${t.objs.filter((x) => x.st === 'ausnahme').length} Ausnahme(n). Danach: ${esc(NACH[r.nach])}.</p><button class="btn o big" data-act="ende" data-arg="${esc(t.id)}">Tour beenden</button></div>`
-    else h = `<div class="hero"><div class="k">Nächstes Objekt · ${i + 1} von ${t.objs.length} · Frist ${esc(o.frist)} Uhr</div><h2>${esc(o.adr)}</h2><p>${esc(o.kunde)} · ${esc(o.fl)} · ${esc(TAET[r.taet])}</p>${o.hin ? `<p><b>Hinweis:</b> ${esc(o.hin)}</p>` : ''}<a class="btn" style="display:grid;place-items:center;text-decoration:none" href="${navUrl(o)}" target="_blank" rel="noopener">Navigation starten</a>${slider('nachweis', t.id + '|' + o.id, 'Erledigt, Nachweis erfassen')}<button class="btn" data-act="ausnahme" data-arg="${esc(t.id + '|' + o.id)}">Hindernis melden</button></div>
+    const o = t.objs.find((x) => x.st === 'offen'), i = t.objs.indexOf(o), d = t.objs.filter((x) => x.st !== 'offen').length, na = S.okon.find((k) => k.tour === t.id && k.status === 'offen'), hs = o ? hinOffen(o.id) : []
+    if (na) h = naHero(t, na)
+    else if (!o) h = `<div class="hero"><div class="k">Tour ${esc(t.id)} · alle Objekte angefahren</div><h2>Tour abschließen</h2><p>${t.objs.filter((x) => x.st === 'erledigt').length} von ${t.objs.length} bearbeitet · ${t.objs.filter((x) => x.st === 'ausnahme').length} Ausnahme(n). Danach: ${esc(NACH[r.nach])}.</p><button class="btn o big" data-act="ende" data-arg="${esc(t.id)}">Tour beenden</button></div>`
+    else h = `<div class="hero"><div class="k">Nächstes Objekt · ${i + 1} von ${t.objs.length} · Frist ${esc(o.frist)} Uhr</div><h2>${esc(o.adr)}</h2><p>${esc(o.kunde)} · ${esc(o.fl)} · ${esc(TAET[objTaet(o, r)])}${o.prio ? ' · Prioritätsobjekt, wird kontrolliert' : ''}</p>${o.hin ? `<p><b>Hinweis:</b> ${esc(o.hin)}</p>` : ''}${hs.length ? hinHtml(hs) : ''}<a class="btn" style="display:grid;place-items:center;text-decoration:none" href="${navUrl(o)}" target="_blank" rel="noopener">Navigation starten</a>${hs.length ? `<button class="btn o big" data-act="hinOk" data-arg="${esc(o.id)}">Gelesen, ich achte diesmal darauf</button>` : slider('nachweis', t.id + '|' + o.id, 'Erledigt, Nachweis erfassen')}<button class="btn" data-act="ausnahme" data-arg="${esc(t.id + '|' + o.id)}">Hindernis melden</button></div>
   <section class="sec"><div class="sh"><h2>Tour ${esc(t.id)}</h2><span>${d} von ${t.objs.length} angefahren</span></div><div class="card">${t.objs.map((x, j) => `<div class="obj"><span class="num ${x.st === 'erledigt' ? 'd' : x.st === 'ausnahme' ? 'x' : ''}">${j + 1}</span><div><b>${esc(x.adr)}</b><div class="muted">${esc(x.kunde)}</div></div><span class="muted">${x.st === 'erledigt' ? 'erledigt ' + hm(x.nw.at) : x.st === 'ausnahme' ? 'Hindernis' : x === o ? 'jetzt' : esc(x.frist)}</span></div>`).join('')}<button class="btn sm" data-act="ende" data-arg="${esc(t.id)}">Tour vorzeitig beenden</button></div></section>`
   } else if (t.phase === 'fertig') { const x = t.objs.filter((o) => o.st === 'ausnahme').length; h = `<div class="hero"><div class="k">Tour ${esc(t.id)} beendet · ${hm(t.endAt)}</div><h2>${t.objs.filter((o) => o.st === 'erledigt').length} von ${t.objs.length} bearbeitet${x ? ' · ' + x + (x > 1 ? ' Hindernisse' : ' Hindernis') : ''}</h2><p>Reklamationen bis eine Stunde nach Einsatzende kommen direkt zu dir.</p></div>` }
-  const rk = S.rek.filter((x) => x.fa === S.fa || ts.some((y) => y.id === x.tour))
-  return waitCards() + h + msgSec()
+  const rk = S.rek.filter((x) => x.fa === S.fa || ts.some((y) => y.id === x.tour)), naW = S.okon.filter((k) => k.status === 'bearbeitet' && ts.some((y) => y.id === k.tour))
+  return waitCards() + h + naW.map((k) => `<div class="wait"><b>Nacharbeit ${esc(okObj(k).adr)} gemeldet</b><span>${esc(nm(k.kf))} prüft dein Foto und gibt frei oder fordert weitere Nacharbeit.</span></div>`).join('') + msgSec()
     + (rk.length ? `<section class="sec"><div class="sh"><h2>Reklamationen</h2><span>dieser Einsatz</span></div>${rekList(rk, false)}</section>` : '')
     + `<section class="sec"><div class="sh"><h2>Fahrzeug</h2><span>${esc(fz ? fz.kz + ' · ' + fz.typ : 'kein Fahrzeug')}</span></div>${fz ? `<button class="btn" data-act="schaden" data-arg="${esc(t.id)}">Schaden melden</button>` : ''}</section>`
 }
@@ -353,7 +459,7 @@ function rekList(rs, lead) {
   return `<div class="list">${rs.slice().reverse().map((r) => {
     const t = T(r.tour); if (!t) return ''; const o = t.objs.find((x) => x.id === r.obj) || { adr: '–' }, c = r.status === 'erledigt' ? 'gruen' : r.status === 'entscheidung' ? 'rot' : r.status === 'beim Fahrer' ? 'lila' : 'blau'
     const mineOpen = S.role === 'fa' && r.fa === S.fa && r.status === 'zugewiesen'
-    return `<div class="card"><div class="sh"><h3>${esc(o.adr)}</h3>${pill([c, r.status === 'erledigt' ? 'Erledigt' : r.status === 'entscheidung' ? 'Entscheidung nötig' : r.status === 'beim Fahrer' ? 'Beim Fahrer' : 'Zugewiesen'])}</div><span>${esc(r.text)}</span><span class="muted">Tour ${esc(t.id)} · ${hm(r.at)} · ${r.status === 'erledigt' ? 'erledigt von ' + esc(nm(r.doneBy)) : r.fa ? esc(nm(r.fa)) + (r.fa === r.orig ? ' (ursprünglicher Fahrer)' : ' (Bereitschaft)') : 'niemand zugewiesen'}</span>${mineOpen ? slider('rekDone', r.id, 'Nacharbeit erledigt', true) : ''}${lead && r.status === 'entscheidung' ? `<button class="btn o sm" data-act="rekAssign" data-arg="${r.id}">Fahrer bestimmen</button>` : ''}</div>`
+    return `<div class="card"><div class="sh"><h3>${esc(o.adr)}</h3>${pill([c, r.status === 'erledigt' ? 'Erledigt' : r.status === 'entscheidung' ? 'Entscheidung nötig' : r.status === 'beim Fahrer' ? 'Beim Fahrer' : 'Zugewiesen'])}</div><span>${esc(r.text)}</span>${r.foto ? `<img class="thumb" ${fsrc(r.foto, 'Foto zur Reklamation')}>` : ''}<span class="muted">${r.quelle === 'kontrolle' ? 'Kontrollfahrer ' + esc(nm(r.by)) + ' · ' : ''}Tour ${esc(t.id)} · ${hm(r.at)} · ${r.status === 'erledigt' ? 'erledigt von ' + esc(nm(r.doneBy)) : r.fa ? esc(nm(r.fa)) + (r.fa === r.orig ? ' (ursprünglicher Fahrer)' : ' (Bereitschaft)') : 'niemand zugewiesen'}</span>${mineOpen ? slider('rekDone', r.id, 'Nacharbeit erledigt', true) : ''}${lead && r.status === 'entscheidung' ? `<button class="btn o sm" data-act="rekAssign" data-arg="${r.id}">Fahrer bestimmen</button>` : ''}</div>`
   }).join('')}</div>`
 }
 
@@ -455,7 +561,7 @@ function render() {
   $('#roleShort').textContent = ROLE[S.role] || 'Menü'
   $('#clock').textContent = hm(now())
   let v
-  if (S.role === 'gl') v = viewGL(); else if (S.role === 'el') v = viewEL(); else if (S.role === 'kf') v = viewKF(); else if (S.role === 'fa') v = viewFA(); else if (S.role === 'ez') v = viewEZ(); else if (S.role === 'ws') v = viewWS()
+  if (S.role === 'gl') v = viewGL(); else if (S.role === 'el') v = viewEL(); else if (S.role === 'kf') v = viewKF(); else if (S.role === 'fa') v = viewFA(); else if (S.role === 'ez') v = viewEZ(); else if (S.role === 'ws') v = viewWS(); else if (S.role === 'ceo') v = viewCEO()
   else v = `<div class="empty">Deine Rolle „${esc(ME.rolle)}“ arbeitet im Backoffice.</div><a class="btn o big" style="display:grid;place-items:center;text-decoration:none" href="backoffice.html">Backoffice öffnen</a>`
   $('#main').innerHTML = reactBanner() + v
   bilderLaden($('#main'))
@@ -484,6 +590,11 @@ function reactBanner() {
     S.vors.filter((v) => v.status === 'eigen' && now() - v.eigenAt < 60 * MIN).forEach((v) => b.push(['info', `${gn(v.st)}: eigenmächtig ausgerufen von ${first(v.by)}`, 'stView:' + v.st]))
     S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.el)).forEach((k) => b.push(['info', `Befund ${gn(k.sts[0])}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id]))
     S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe').forEach((c) => b.push(['info', `Soforthilfe ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour]))
+  }
+  if (S.role === 'gl') S.okon.filter((k) => k.status === 'offen' && T(k.tour) && T(k.tour).g === myGeb()).forEach((k) => b.push(['info', `Nacharbeit läuft: ${k.tour} zurück zu ${okObj(k).adr}`, 'tour:' + k.tour]))
+  if (S.role === 'kf') {
+    S.okon.filter((k) => k.kf === S.kfp && k.status === 'bearbeitet').forEach((k) => b.push(['rot', `Nacharbeit erledigt: ${okObj(k).adr} (${k.tour}) · prüfen und freigeben`, 'top:']))
+    const pr = prioRoute(S.kfp); if (pr.due && now() >= pr.due && pr.offen.length && !S.okon.some((k) => k.kf === S.kfp)) b.push(['rot', `Touren seit ${ago(pr.t0).replace('vor ', '')} draußen · Kontrollroute jetzt abfahren`, 'top:'])
   }
   if (S.role === 'ws') S.schaeden.filter((d) => d.team === S.wsp && d.status === 'neu' && FZ(d.fz)).forEach((d) => b.push(['rot', 'Neue Schadensmeldung ' + FZ(d.fz).kz, 'fzView:' + d.fz]))
   if (!b.length) return ''
@@ -547,7 +658,7 @@ document.addEventListener('change', async (e) => {
 const A = {
   close: () => closeSheet(),
   menu() {
-    const roles = ME.rolle === 'admin' ? [['el', 'Gebietsleitung', Object.keys(P).filter((k) => P[k].r === 'el').map((k) => [k, nm(k)])], ['gl', 'Einsatzleiter am Standort', Object.keys(GEB).map((g) => [ELOF[g], nm(ELOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['kf', 'Kontrollfahrer', Object.keys(GEB).map((g) => [KFOF[g], nm(KFOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['fa', 'Fahrer', S.tours.filter((t) => t.fa !== NONE).map((t) => [t.fa, nm(t.fa) + ' · ' + t.id + ' · ' + gn(t.g)])], ['ez', 'Einsatzzentrale', Object.keys(P).filter((k) => P[k].r === 'ez').map((k) => [k, nm(k)])], ['ws', 'Werkstatt', Object.keys(P).filter((k) => P[k].r === 'ws').map((k) => [k, nm(k)])]] : []
+    const roles = ME.rolle === 'admin' ? [['el', 'Gebietsleitung', Object.keys(P).filter((k) => P[k].r === 'el').map((k) => [k, nm(k)])], ['gl', 'Einsatzleiter am Standort', Object.keys(GEB).map((g) => [ELOF[g], nm(ELOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['kf', 'Kontrollfahrer', Object.keys(GEB).map((g) => [KFOF[g], nm(KFOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['fa', 'Fahrer', S.tours.filter((t) => t.fa !== NONE).map((t) => [t.fa, nm(t.fa) + ' · ' + t.id + ' · ' + gn(t.g)])], ['ez', 'Einsatzzentrale', Object.keys(P).filter((k) => P[k].r === 'ez').map((k) => [k, nm(k)])], ['ws', 'Werkstatt', Object.keys(P).filter((k) => P[k].r === 'ws').map((k) => [k, nm(k)])], ['ceo', 'Geschäftsführung (nur Information)', (() => { const c = Object.keys(P).filter((k) => P[k].r === 'ceo').map((k) => [k, nm(k)]); return c.length ? c : [[ME.id, 'Gesamtlage ansehen']] })()]] : []
     sheet('Menü', `<div class="card"><b>${esc(ME.name)}</b><span class="muted">${esc(ROLE[RC[ME.rolle]] || ME.rolle)}${ME.standort ? ' · ' + esc(gn(ME.standort)) : ''} · angemeldet mit ${esc(ME.tel || '')}</span></div>`
       + (roles.length ? `<div><span class="lbl">Ansicht als (nur für Administratoren, zum Testen)</span>${roles.map(([r, l, ps]) => ps.length ? `<div style="margin-bottom:12px"><span class="lbl">${l}</span><div class="list">${ps.map(([id, t]) => `<button class="rcard${meId() === id && S.role === r ? ' on' : ''}" data-act="pick" data-arg="${r}|${id}"><b>${esc(t)}</b><span>›</span></button>`).join('')}</div></div>` : '').join('')}</div>` : '')
       + `<div><span class="lbl">Bestätigen durch</span><div class="chips">${chip('conf', 'slide', 'Schieben', U.confirm === 'slide')}${chip('conf', 'tap', 'Tippen', U.confirm === 'tap')}</div></div>`
@@ -555,7 +666,7 @@ const A = {
       + `<button class="btn" data-act="logout">Abmelden</button><p class="muted">Beta-Version · Fragen und Fehler bitte direkt an die Verwaltung.</p>`)
   },
   logout() { abmelden() },
-  pick(a) { if (ME.rolle !== 'admin') return; const [r, id] = a.split('|'); S.role = r; if (r === 'gl') S.gl = id; if (r === 'kf') S.kfp = id; if (r === 'fa') S.fa = id; if (r === 'ws') S.wsp = id; if (r === 'el') { S.elp = id; U.elTab = 'lage' } if (r === 'ez') S.ezp = id; U.role = r; U.sel = { gl: S.gl, kfp: S.kfp, fa: S.fa, wsp: S.wsp, elp: S.elp, ezp: S.ezp }; saveU(); closeSheet(); popShown = null; render(); window.scrollTo(0, 0) },
+  pick(a) { if (ME.rolle !== 'admin') return; const [r, id] = a.split('|'); S.role = r; if (r === 'gl') S.gl = id; if (r === 'kf') S.kfp = id; if (r === 'fa') S.fa = id; if (r === 'ws') S.wsp = id; if (r === 'el') { S.elp = id; U.elTab = 'lage' } if (r === 'ez') S.ezp = id; if (r === 'ceo') S.ceop = id; U.role = r; U.sel = { gl: S.gl, kfp: S.kfp, fa: S.fa, wsp: S.wsp, elp: S.elp, ezp: S.ezp, ceop: S.ceop }; saveU(); closeSheet(); popShown = null; render(); window.scrollTo(0, 0) },
   elTab(a) { U.elTab = a; saveU(); render() },
   verlauf() { sheet('Verlauf', `<div class="hist">${S.log.map((l) => `<div>${esc(l.text)}<small>${new Date(l.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${hm(l.at)}</small></div>`).join('')}</div><p class="muted">Der vollständige Verlauf steht im Backoffice unter Protokoll.</p>`) },
   abschluss() { sheet('Einsatz abschließen', `<p>Alle Rufe, Kontrollfahrten, Anfragen, Reklamationen und Meldungen dieses Einsatzes werden gesichert und für den nächsten Einsatz zurückgesetzt.</p><p class="muted">Nachweise mit Fotos, Schäden, Fahrzeugstatus und das Protokoll bleiben erhalten.</p><div><label class="lbl" for="abName">Bezeichnung</label><input type="text" id="abName" value="Einsatz ${new Date().toLocaleDateString('de-DE')}"></div><p class="err" id="err"></p>`, slider('abschlussOk', '', 'Einsatz abschließen', true)) },
@@ -625,11 +736,11 @@ const A = {
   empf(g) {
     const gt = S.tours.filter((t) => t.g === g && !rufBlocked(t) && !t.vors)
     if (!gt.length) { toast('Alle Touren in ' + gn(g) + ' sind schon gerufen oder angefragt'); return }
-    sheet('Einsatz empfehlen · ' + gn(g), `<p class="muted">Deine Empfehlung geht an ${esc(nm(ELOF[g]))}. Der Einsatzleiter ruft aus, du rufst nicht selbst.</p><div class="btns"><button type="button" class="btn sm" data-act="rufSel" data-arg="all">Alle wählen</button><button type="button" class="btn sm" data-act="rufSel" data-arg="none">Keine</button></div><div class="list">${gt.map((t) => `<label class="check"><input type="checkbox" value="${esc(t.id)}" ${t.emp ? 'checked' : ''}> <span><b>${esc(t.id)}</b> · ${esc(nm(t.fa))} · ${esc(t.art)}${t.emp ? ' · vom Kontrollfahrer empfohlen' : ''}</span></label>`).join('')}</div><p class="err" id="err"></p>`, slider('empfSend', g, 'Empfehlung senden', true))
+    sheet('Einsatz empfehlen · ' + gn(g), `<p class="muted">Deine Empfehlung geht an ${esc(nm(ELOF[g]))}. Der Einsatzleiter ruft aus, du rufst nicht selbst.</p><div class="btns"><button type="button" class="btn sm" data-act="rufSel" data-arg="all">Alle wählen</button><button type="button" class="btn sm" data-act="rufSel" data-arg="none">Keine</button></div><div class="list">${gt.map((t) => `<label class="check"><input type="checkbox" value="${esc(t.id)}" ${t.emp ? 'checked' : ''}> <span><b>${esc(t.id)}</b> · ${esc(nm(t.fa))} · ${esc(t.art)}${t.emp ? ' · vom Kontrollfahrer empfohlen' : ''}</span></label>`).join('')}</div><div><span class="lbl">Tätigkeit für die Fahrer</span><div class="chips">${Object.keys(TAET).map((s) => chip('taet', s, TAET[s], s === 'beides')).join('')}</div></div><div><label class="lbl" for="rufNote">Hinweis an die Fahrer (optional)</label><textarea id="rufNote" placeholder="z. B. Rampen und Treppen zuerst"></textarea></div><p class="err" id="err"></p>`, slider('empfSend', g, 'Empfehlung senden', true))
   },
   empfSend(g) {
     const ids = [...$('#sheet').querySelectorAll('.check input:checked')].map((i) => i.value); if (!ids.length) { $('#err').textContent = 'Bitte mindestens eine Tour wählen.'; render2slide(); return }
-    const v = { id: uid('v'), st: g, by: ELOF[g], at: now(), tours: ids, cfg: { taet: 'beides', start: 'hub', zeit: 'sofort', nach: 'beides' }, status: 'ja', antwort: { by: meId(), at: now() }, src: 'gl' }; S.vors.push(v); ids.forEach((id) => (T(id).vors = v.id))
+    const v = { id: uid('v'), st: g, by: ELOF[g], at: now(), tours: ids, cfg: { taet: chipsVal($('#sheet'), 'taet') || 'beides', start: 'hub', zeit: 'sofort', nach: 'beides', note: $('#rufNote').value.trim() || null }, status: 'ja', antwort: { by: meId(), at: now() }, src: 'gl' }; S.vors.push(v); ids.forEach((id) => (T(id).vors = v.id))
     log(`${nm(meId())} empfiehlt Einsatz ${gn(g)}: ${ids.join(', ')}`); closeSheet(); render(); toast('Empfehlung an ' + nm(ELOF[g]))
   },
   wetter(g) {
@@ -653,7 +764,8 @@ const A = {
   <div><span class="lbl">3 · Touren · alle ${ts.length} zur Auswahl</span><div class="btns" style="margin-bottom:10px"><button type="button" class="btn sm" data-act="rufSel" data-arg="emp">Nur empfohlene</button><button type="button" class="btn sm" data-act="rufSel" data-arg="all">Alle</button><button type="button" class="btn sm" data-act="rufSel" data-arg="none">Keine</button></div><div class="chips">${['Alle Arten', 'Maschine', 'Hand', 'Schild'].map((a, i) => chip('art', a, a, i === 0)).join('')}</div><div class="rg">${e.length ? `<span class="lbl">Empfohlen vom Kontrollfahrer</span><div class="list">${e.map(row).join('')}</div>` : ''}${o.length ? `<span class="lbl">${e.length ? 'Weitere Touren' : 'Touren'}</span><div class="list">${o.map(row).join('')}</div>` : ''}</div></div>
   <div><span class="lbl">4 · Tätigkeit</span><div class="chips">${Object.keys(TAET).map((s) => chip('taet', s, TAET[s], s === c.taet)).join('')}</div><p class="muted" id="belTxt" style="margin-top:8px"></p></div>
   <div><span class="lbl">5 · Start</span><div class="chips">${chip('start', 'hub', 'Am Standort', c.start === 'hub')}${chip('start', 'objekt', 'Direkt am ersten Objekt', c.start !== 'hub')}</div></div>
-  <div><span class="lbl">6 · Nach dem Einsatz</span><div class="chips">${Object.keys(NACH).map((s) => chip('nach', s, NACH[s], s === c.nach)).join('')}</div></div><p class="err" id="err"></p>`, '<p class="rufsum" id="rufSum"></p>' + slider('rufSend', '', 'Senden', true))
+  <div><span class="lbl">6 · Nach dem Einsatz</span><div class="chips">${Object.keys(NACH).map((s) => chip('nach', s, NACH[s], s === c.nach)).join('')}</div></div>
+  <div><label class="lbl" for="rufNote">7 · Hinweis an die Fahrer (optional)</label><textarea id="rufNote" placeholder="z. B. Rampen und Treppen zuerst, Splitt nur an Haltestellen">${esc(c.note || '')}</textarea><p class="muted" style="margin-top:6px">Der Fahrer sieht alle Punkte als Checkliste und hakt sie ab, bevor er zusagt.</p></div><p class="err" id="err"></p>`, '<p class="rufsum" id="rufSum"></p>' + slider('rufSend', '', 'Senden', true))
     const upd = () => setTimeout(() => {
       const sh = $('#sheet'); if (!$('#rufSum')) return; const art = chipsVal(sh, 'art'); sh.querySelectorAll('.check[data-art]').forEach((l) => (l.style.display = !art || art === 'Alle Arten' || l.dataset.art === art ? '' : 'none'))
       const st = chipsVal(sh, 'stufe'), ein = st === 'einsatz', zm = chipsVal(sh, 'zm'); $('#zE').hidden = !ein; $('#zV').hidden = ein; $('#rufZeit').hidden = zm === 'sofort'; $('#belTxt').textContent = chipsVal(sh, 'taet') === 'fegen' ? 'Vor dem Einsatz nicht beladen.' : 'Vor dem Einsatz beladen.'
@@ -665,7 +777,7 @@ const A = {
   },
   rufSend() {
     const sh = $('#sheet'); const ids = [...sh.querySelectorAll('.check input:checked')].map((i) => i.value); if (!ids.length) { $('#err').textContent = 'Bitte mindestens eine Tour wählen.'; render2slide(); return }
-    const stufe = chipsVal(sh, 'stufe'), ein = stufe === 'einsatz', cfg = { taet: chipsVal(sh, 'taet'), start: chipsVal(sh, 'start'), nach: chipsVal(sh, 'nach'), zeit: ein ? (chipsVal(sh, 'zm') === 'sofort' ? 'sofort' : $('#rufZeit').value) : $('#vVon').value, bis: ein ? null : $('#vBis').value }
+    const stufe = chipsVal(sh, 'stufe'), ein = stufe === 'einsatz', cfg = { taet: chipsVal(sh, 'taet'), start: chipsVal(sh, 'start'), nach: chipsVal(sh, 'nach'), zeit: ein ? (chipsVal(sh, 'zm') === 'sofort' ? 'sofort' : $('#rufZeit').value) : $('#vVon').value, bis: ein ? null : $('#vBis').value, note: $('#rufNote').value.trim() || null }
     const free = ids.filter((id) => !rufBlocked(T(id))); if (!free.length) { $('#err').textContent = 'Diese Touren sind schon gerufen oder angefragt.'; render2slide(); return } const g = myGeb()
     if (ein) {
       const appr = S.vors.filter((v) => v.st === g && v.status === 'ja'), apprT = new Set(appr.flatMap((v) => v.tours))
@@ -677,7 +789,17 @@ const A = {
     free.forEach((id) => { const t = T(id); t.ruf = { stufe, by: meId(), at: now(), ...cfg, antwort: null, antAt: null }; t.phase = 'ruhe' })
     log(`${nm(meId())}: ${STUFE[stufe]} für ${free.join(', ')} · bereithalten ${cfg.zeit} bis ${cfg.bis}`); closeSheet(); render(); toast(STUFE[stufe] + ' an ' + free.length + ' Fahrer')
   },
-  rufJa(id) { const t = T(id); t.ruf.antwort = 'ja'; t.ruf.antAt = now(); t.phase = 'zugesagt'; log(`${nm(t.fa)} sagt zu für ${t.id}`); render(); toast('Zugesagt') },
+  // Zusagen nur mit abgehakter Auftrags-Checkliste
+  rufJa(id) {
+    const t = T(id), r = t && t.ruf; if (!r || r.antwort) return
+    const sw = document.querySelector('.swipe'); if (sw) { sw.style.transform = ''; const st = $('#stamp'); if (st) st.style.opacity = 0 }
+    sheet('Auftrag bestätigen · Tour ' + t.id, `<p>Festgelegt von ${esc(nm(r.by))}${r.abg ? ', abgestimmt mit ' + esc(nm(r.abg.by)) : ''}. Hake jeden Punkt ab, dann bestätigst du den Einsatz.</p><div class="list">${auftrag(t, r).map(([k, v], i) => `<label class="check"><input type="checkbox" data-auf="${i}"> <span><b>${esc(k)}:</b> ${esc(v)}</span></label>`).join('')}</div><p class="err" id="err"></p>`, slider('rufJaOk', id, 'Einsatz bestätigen', true))
+  },
+  rufJaOk(id) {
+    const t = T(id); if (!t || !t.ruf || t.ruf.antwort) { closeSheet(); return }
+    if ([...$('#sheet').querySelectorAll('[data-auf]')].some((b) => !b.checked)) { $('#err').textContent = 'Bitte jeden Punkt abhaken.'; render2slide(); return }
+    t.ruf.antwort = 'ja'; t.ruf.antAt = now(); t.ruf.quittiert = now(); t.phase = 'zugesagt'; log(`${nm(t.fa)} bestätigt den Auftrag und sagt zu für ${t.id}`); closeSheet(); render(); toast('Zugesagt')
+  },
   rufUndo(id) { const t = T(id); if (t.fa !== S.fa) return; t.ruf.antwort = null; t.ruf.antAt = null; log(`${nm(t.fa)} ist doch verfügbar für ${t.id}`); render() },
   rufNein(id) { const t = T(id); t.ruf.antwort = 'nein'; t.ruf.antAt = now(); log(`${nm(t.fa)} ist nicht verfügbar für ${t.id}`); render(); toast('Leitung ist informiert') },
   rufAck(id) { const t = T(id); t.ruf.antwort = t.ruf.stufe === 'vorwarnung' ? 'gelesen' : 'bereit'; t.ruf.antAt = now(); log(`${nm(t.fa)}: ${t.ruf.stufe === 'vorwarnung' ? 'Vorwarnung gelesen' : 'Bereitschaft bestätigt'} (${t.id})`); render() },
@@ -697,7 +819,7 @@ const A = {
     if (S.role === 'el') act += `<p class="muted">Ausgerufen wird vom Einsatzleiter ${esc(nm(ELOF[t.g]))}.</p>${telBtn(ELOF[t.g], 'sm')}`
     if (S.role === 'gl' || S.role === 'el') act += telBtn(t.fa, 'sm')
     const cs = S.faelle.filter((c) => c.tour === t.id), sd = S.schaeden.filter((d) => d.fz === t.fz && d.status !== 'erledigt')
-    sheet('Tour ' + t.id, `<div class="card"><div class="sh"><h3>${esc(nm(t.fa))}</h3>${pill(tStat(t))}</div><span class="muted">${esc(gn(t.st))} · ${esc(t.art)} · ${esc(fz ? fz.kz : 'kein Fahrzeug')} · ${t.objs.length} Objekte</span>${r ? `<span>${esc(STUFE[r.stufe])} von ${esc(nm(r.by))} um ${hm(r.at)}${r.abg ? ' · abgestimmt mit ' + esc(nm(r.abg.by)) : r.eigen ? ' · eigenmächtig' : ''} · ${esc(TAET[r.taet])} · ${esc(rufZeit(r))} ${r.start === 'hub' ? 'am Standort' : 'am ersten Objekt'} · danach ${esc(NACH[r.nach] || '–')}</span><span class="muted">Antwort: ${r.antwort ? esc({ ja: 'Zugesagt', nein: 'Nicht verfügbar', gelesen: 'Gelesen', bereit: 'Bereit' }[r.antwort]) + ' um ' + hm(r.antAt) : 'offen'}</span>` : ''}</div>${act}${cs.length ? `<div><span class="lbl">Meldungen an die Einsatzzentrale</span>${cs.map((c) => `<div class="card"><b>${esc(FTYP[c.typ])}</b><span class="muted">${c.status === 'offen' ? 'in Klärung' : 'geklärt: ' + esc(c.antwort)}</span></div>`).join('')}</div>` : ''}${sd.map((d) => `<div class="card"><b>Schaden: ${esc(d.teil)} · ${esc(DR[d.dring] || '')}</b><span class="muted">${esc(nm(d.team))}${etaTxt(d)} · ${d.status === 'neu' ? 'noch keine Antwort' : esc(d.antwort || d.status)}</span></div>`).join('')}<div class="card">${t.objs.map((x, j) => `<div class="obj"><span class="num ${x.st === 'erledigt' ? 'd' : x.st === 'ausnahme' ? 'x' : ''}">${j + 1}</span><div><b>${esc(x.adr)}</b><div class="muted">${esc(x.kunde)} · Frist ${esc(x.frist)}</div></div><span class="muted">${x.st === 'erledigt' ? hm(x.nw.at) : x.st === 'ausnahme' ? 'Ausnahme' : ''}</span></div>`).join('') || '<span class="muted">Keine Objekte in dieser Tour.</span>'}</div>`)
+    sheet('Tour ' + t.id, `<div class="card"><div class="sh"><h3>${esc(nm(t.fa))}</h3>${pill(tStat(t))}</div><span class="muted">${esc(gn(t.st))} · ${esc(t.art)} · ${esc(fz ? fz.kz : 'kein Fahrzeug')} · ${t.objs.length} Objekte</span>${r ? `<span>${esc(STUFE[r.stufe])} von ${esc(nm(r.by))} um ${hm(r.at)}${r.abg ? ' · abgestimmt mit ' + esc(nm(r.abg.by)) : r.eigen ? ' · eigenmächtig' : ''} · ${esc(TAET[r.taet])} · ${esc(rufZeit(r))} ${r.start === 'hub' ? 'am Standort' : 'am ersten Objekt'} · danach ${esc(NACH[r.nach] || '–')}</span><span class="muted">Antwort: ${r.antwort ? esc({ ja: 'Zugesagt', nein: 'Nicht verfügbar', gelesen: 'Gelesen', bereit: 'Bereit' }[r.antwort]) + ' um ' + hm(r.antAt) : 'offen'}</span>` : ''}</div>${act}${okonTour(t)}${cs.length ? `<div><span class="lbl">Meldungen an die Einsatzzentrale</span>${cs.map((c) => `<div class="card"><b>${esc(FTYP[c.typ])}</b><span class="muted">${c.status === 'offen' ? 'in Klärung' : 'geklärt: ' + esc(c.antwort)}</span></div>`).join('')}</div>` : ''}${sd.map((d) => `<div class="card"><b>Schaden: ${esc(d.teil)} · ${esc(DR[d.dring] || '')}</b><span class="muted">${esc(nm(d.team))}${etaTxt(d)} · ${d.status === 'neu' ? 'noch keine Antwort' : esc(d.antwort || d.status)}</span></div>`).join('')}<div class="card">${t.objs.map((x, j) => `<div class="obj"><span class="num ${x.st === 'erledigt' ? 'd' : x.st === 'ausnahme' ? 'x' : ''}">${j + 1}</span><div><b>${esc(x.adr)}</b><div class="muted">${esc(x.kunde)} · Frist ${esc(x.frist)}</div></div><span class="muted">${x.st === 'erledigt' ? hm(x.nw.at) : x.st === 'ausnahme' ? 'Ausnahme' : ''}</span></div>`).join('') || '<span class="muted">Keine Objekte in dieser Tour.</span>'}</div>`)
   },
   reassign(id) { const t = T(id), k = $('#newFa').value; if (!k) return; const old = t.fa, o = t.ruf || { taet: 'beides', start: 'hub', nach: 'beides' }; t.fa = k; t.ruf = { ...o, stufe: 'einsatz', by: meId(), at: now(), zeit: 'sofort', bis: null, antwort: null, antAt: null }; t.phase = 'ruhe'; log(`${nm(meId())} ruft ${nm(k)} für ${t.id} (statt ${nm(old)})`); closeSheet(); render(); toast(nm(k) + ' gerufen') },
   ersatz(id) { const t = T(id), f = $('#newFz').value; if (!f) return; t.fz = f; t.kein = false; const m = D.master.fahrzeuge.get(f); log(`Ersatzfahrzeug ${FZ(f).kz} für ${t.id}`); msg(t.fa, nm(meId()), 'Ersatzfahrzeug', 'Dein Ersatzfahrzeug: ' + FZ(f).kz + '.' + (m && m.fach ? ' Schlüssel im Schließfach ' + m.fach + (m.code ? ', Code ' + m.code : '') + '.' : '')); closeSheet(); render(); toast('Ersatz zugewiesen, Fahrer informiert') },
@@ -746,6 +868,7 @@ const A = {
   },
   async hilfeSend(a) { const [tid, oid] = a.split('|'), t = T(tid), note = chipsVal($('#sheet'), 'hgr') || ''; closeSheet(); const pos = await (nwGps || gps(3000)); S.faelle.push({ id: uid('c'), typ: 'hilfe', tour: tid, obj: oid, by: t.fa, foto: null, gps: pos, note, at: now(), status: 'offen', antwort: null }); log(`SOFORTHILFE ${nm(t.fa)} (${tid}): ${note}`); render(); toast('Soforthilfe gesendet') },
   ende(tid) {
+    if (S.okon.some((k) => k.tour === tid && k.status === 'offen')) { toast('Erst die Nacharbeit erledigen, dann die Tour beenden'); return }
     const t = T(tid), r = t.ruf || {}, d = t.objs.filter((o) => o.st === 'erledigt').length, x = t.objs.filter((o) => o.st === 'ausnahme').length, off = t.objs.filter((o) => o.st === 'offen').length; const it = r.nach === 'beides' ? [['tank', 'Hast du getankt?'], ['bel', 'Hast du beladen?']] : r.nach === 'tanken' ? [['tank', 'Hast du getankt?']] : r.nach === 'beladen' ? [['bel', 'Hast du beladen?']] : []
     sheet('Tour ' + tid + ' beenden', `<div class="hero"><h2>${d} von ${t.objs.length} bearbeitet${x ? ' · ' + x + (x > 1 ? ' Hindernisse' : ' Hindernis') : ''}</h2>${off ? `<p>${off} Objekte bleiben offen und werden nicht als erledigt markiert.</p>` : ''}</div>${it.length ? `<div><span class="lbl">Angeordnet von ${esc(nm(r.by))}: ${esc(NACH[r.nach])}</span>${it.map(([k, q]) => `<div class="card" style="margin-top:8px"><b>${q}</b><div class="chips">${chip('q' + k, 'ja', 'Ja', false)}${chip('q' + k, 'nein', 'Nein', false)}</div></div>`).join('')}</div><div id="ngWrap" hidden><label class="lbl" for="ngGrund">Warum nicht? Geht an ${esc(nm(ELOF[t.g]))}</label><textarea id="ngGrund" placeholder="z. B. Tankstelle geschlossen, kein Salz am Standort"></textarea></div>` : '<p class="muted">Nach dem Einsatz ist nichts angeordnet.</p>'}<p class="muted">Anfahrt und Bearbeitung sind getrennt gespeichert.</p><p class="err" id="err"></p>`, slider('endeOk', tid, 'Tour beenden', true))
     $('#sheet .sbd').addEventListener('click', () => setTimeout(() => { const w = $('#ngWrap'); if (w) w.hidden = !['qtank', 'qbel'].some((g) => chipsVal($('#sheet'), g) === 'nein') }, 0))
@@ -783,6 +906,61 @@ const A = {
     f.akte.push({ at: now(), text: `Schaden gemeldet: ${teil}, ${txt} (${fb ? 'fahrbereit' : 'nicht fahrbereit'})`, by: nm(t.fa) })
     if (!fb) { f.status = 'gesperrt'; t.kein = true } log(`${nm(t.fa)} meldet Schaden an ${f.kz}${fb ? '' : ' · gesperrt'}`); closeSheet(); render(); toast((fb ? '' : 'Fahrzeug gesperrt. ') + nm(ro.team) + ' informiert')
   },
+  // Prioritätskontrolle und Nacharbeit
+  okPick() {
+    const sts = kfSts(meId()), ts = S.tours.filter((t) => sts.includes(t.g) && t.startAt)
+    sheet('Objekt einer Tour prüfen', ts.length ? ts.map((t) => `<details class="more"><summary>${esc(t.id)} · ${esc(nm(t.fa))} · ${esc(tStat(t)[1])} ▾</summary><div class="card" style="gap:0;padding:4px 16px">${t.objs.map((o, i) => `<button class="kfrow" data-act="okCheck" data-arg="${esc(t.id + '|' + o.id)}"><span class="num${o.st === 'erledigt' ? ' d' : o.st === 'ausnahme' ? ' x' : ''}">${i + 1}</span><span><b>${esc(o.adr)}</b><br><span class="muted">${esc(o.kunde)}${o.prio ? ' · Prioritätsobjekt' : ''}</span></span><span class="muted">${o.st === 'erledigt' ? 'erledigt ' + hm(o.nw.at) : o.st === 'ausnahme' ? 'Hindernis' : 'offen'}</span></button>`).join('')}</div></details>`).join('') : '<div class="empty">Gerade ist keine Tour unterwegs.</div>')
+  },
+  okCheck(a) {
+    const [tid, oid] = a.split('|'), t = T(tid), o = t && t.objs.find((x) => x.id === oid); if (!o) return
+    const akt = t.phase === 'aktiv', laeuft = S.okon.find((k) => k.obj === oid && (k.status === 'offen' || k.status === 'bearbeitet'))
+    if (laeuft) { closeSheet(); toast('Für dieses Objekt läuft schon eine Nacharbeit'); return }
+    if (akt && o.st === 'offen') { closeSheet(); toast('Tour ' + t.id + ' hat dieses Objekt noch nicht bearbeitet. Prüfen geht erst danach.'); return }
+    sheet('Objekt prüfen · ' + o.adr, `<div class="card"><b>Tour ${esc(t.id)} · ${esc(nm(t.fa))} · ${esc(tStat(t)[1])}</b><span class="muted">${esc(o.kunde)}${o.fl ? ' · ' + esc(o.fl) : ''}${o.nw ? ' · erledigt ' + hm(o.nw.at) + ' Uhr' : ' · noch nicht erledigt'}</span>${o.nw && o.nw.foto ? `<img class="thumb" ${fsrc(o.nw.foto, 'Nachweisfoto des Fahrers')}>` : ''}</div>
+  <div><span class="lbl">Ergebnis</span><div class="chips">${chip('erg', 'ok', 'In Ordnung', true)}${chip('erg', 'mangel', 'Nicht in Ordnung', false)}</div></div>
+  <div><span class="lbl" id="okFotoLbl">Foto (optional)</span>${fotoInput()}</div>
+  <div><label class="lbl" for="okText" id="okTextLbl">Notiz (optional)</label><textarea id="okText" placeholder="z. B. Rampe am Eingang nicht gestreut, Gehweg links voller Schnee"></textarea></div>
+  <p class="muted" id="okHint"></p><p class="err" id="err"></p>`, `<button class="btn o big" data-act="okSave" data-arg="${esc(a)}">In Ordnung, weiter</button>`); bindFoto()
+    const upd = () => setTimeout(() => { if (!$('#okHint')) return; const m = chipsVal($('#sheet'), 'erg') === 'mangel'; $('#okFotoLbl').textContent = m ? 'Foto vom Mangel (Pflicht)' : 'Foto (optional)'; $('#okTextLbl').textContent = m ? 'Welche Fläche muss nachgearbeitet werden? (Pflicht)' : 'Notiz (optional)'; $('#okHint').textContent = !m ? 'Das Objekt gilt danach als geprüft.' : akt ? `Tour ${t.id} ist aktiv: ${nm(t.fa)} muss als Nächstes zurück zu diesem Objekt und schickt dir danach ein Foto zur Freigabe.` : `Tour ${t.id} ist nicht mehr aktiv: Es wird eine Reklamation angelegt. ${nm(t.fa)} sieht den Mangel beim nächsten Einsatz an diesem Objekt.`; $('#sheet .sft .btn').textContent = m ? (akt ? 'Nacharbeit einfordern' : 'Reklamation anlegen') : 'In Ordnung, weiter' }, 0)
+    $('#sheet .sbd').addEventListener('click', upd); upd()
+  },
+  okSave(a) {
+    const [tid, oid] = a.split('|'), t = T(tid), o = t.objs.find((x) => x.id === oid), m = chipsVal($('#sheet'), 'erg') === 'mangel', text = $('#okText').value.trim(), kf = meId()
+    if (!fotoCheck()) return
+    if (m && !curFoto) { $('#err').textContent = 'Bitte den Mangel fotografieren.'; return }
+    if (m && !text) { $('#err').textContent = 'Bitte beschreiben, welche Fläche nachgearbeitet werden muss.'; return }
+    const foto = curFoto; curFoto = null
+    if (!m) { S.okon.push({ id: uid('ok'), tour: tid, obj: oid, kf, at: now(), status: 'ok', text: text || null, foto, runden: [] }); log(`${nm(kf)} prüft ${o.adr} (${tid}): in Ordnung`); closeSheet(); render(); toast('Geprüft: in Ordnung'); return }
+    if (t.phase === 'aktiv') naNeu(t, o, text, foto); else rekAusKontrolle(t, o, text, foto)
+    closeSheet(); render()
+  },
+  naDone(id) {
+    const k = S.okon.find((x) => x.id === id); if (!k || k.status !== 'offen') return; const o = okObj(k), r = lastR(k)
+    sheet('Nacharbeit · ' + o.adr, `<div class="alarm"><b class="t">Reklamiert von ${esc(nm(k.kf))} um ${hm(r.at)} Uhr</b><span>${esc(r.text)}</span>${r.foto ? `<img class="thumb" ${fsrc(r.foto, 'Foto vom Mangel')}>` : ''}</div><div><span class="lbl">Foto der bearbeiteten Fläche (Pflicht)</span>${fotoInput()}</div><div><label class="lbl" for="naNote">Notiz (optional)</label><textarea id="naNote"></textarea></div><p class="muted">Das Foto geht nur an den Kontrollfahrer. Es wird kein neuer Nachweis angelegt.</p><p class="err" id="err"></p>`, `<button class="btn o big" data-act="naSend" data-arg="${id}">An Kontrollfahrer senden</button>`); bindFoto()
+  },
+  naSend(id) {
+    const k = S.okon.find((x) => x.id === id); if (!k) return; if (!fotoCheck()) return; if (!curFoto) { $('#err').textContent = 'Bitte die bearbeitete Fläche fotografieren.'; return }
+    const r = lastR(k); r.antwort = { at: now(), by: meId(), foto: curFoto, note: $('#naNote').value.trim() || null }; curFoto = null; k.status = 'bearbeitet'
+    log(`${nm(meId())} meldet Nacharbeit an ${okObj(k).adr} erledigt`); closeSheet(); render(); window.scrollTo(0, 0); toast('Foto an ' + nm(k.kf) + ' gesendet')
+  },
+  naFrei(id) {
+    const k = S.okon.find((x) => x.id === id); if (!k || k.status !== 'bearbeitet') return; const t = T(k.tour); k.status = 'freigegeben'; k.freiAt = now()
+    if (t) msg(t.fa, 'Kontrollfahrer · ' + nm(meId()), 'Nacharbeit freigegeben', okObj(k).adr + ' ist jetzt in Ordnung.')
+    log(`${nm(meId())} gibt Nacharbeit an ${okObj(k).adr} frei`); render(); toast('Freigegeben')
+  },
+  naMehr(id) {
+    const k = S.okon.find((x) => x.id === id); if (!k) return; const t = T(k.tour), akt = t && t.phase === 'aktiv'
+    sheet('Weitere Nacharbeit · ' + okObj(k).adr, `<div><label class="lbl" for="naText">Was ist noch nicht in Ordnung? (Pflicht)</label><textarea id="naText"></textarea></div><div><span class="lbl">Neues Foto (optional)</span>${fotoInput()}</div><p class="muted">${akt ? `Tour ${esc(k.tour)} ist aktiv: ${esc(nm(t.fa))} muss erneut als Nächstes zurück.` : `Tour ${esc(k.tour)} ist nicht mehr aktiv: Es wird eine Reklamation angelegt, die ${esc(nm(t && t.fa))} beim nächsten Einsatz sieht.`}</p><p class="err" id="err"></p>`, `<button class="btn o big" data-act="naMehrSend" data-arg="${id}">${akt ? 'Weitere Nacharbeit einfordern' : 'Reklamation anlegen'}</button>`); bindFoto()
+  },
+  naMehrSend(id) {
+    const k = S.okon.find((x) => x.id === id), t = T(k.tour), o = okObj(k), text = $('#naText').value.trim(); if (!fotoCheck()) return; if (!text) { $('#err').textContent = 'Bitte beschreiben, was noch fehlt.'; return }
+    const foto = curFoto || (lastR(k).antwort && lastR(k).antwort.foto) || lastR(k).foto; curFoto = null
+    if (t && t.phase === 'aktiv') { k.runden.push({ at: now(), by: meId(), text, foto, antwort: null }); k.status = 'offen'; msg(t.fa, 'Kontrollfahrer · ' + nm(meId()), 'Weitere Nacharbeit: ' + o.adr, text + ' · Fahr jetzt als Nächstes zurück.'); log(`${nm(meId())} fordert weitere Nacharbeit an ${o.adr}: ${text}`); toast('Weitere Nacharbeit an ' + nm(t.fa)) }
+    else if (t) rekAusKontrolle(t, o, text, foto, k)
+    closeSheet(); render()
+  },
+  hinOk(oid) { hinOffen(oid).forEach((h) => { h.status = 'gesehen'; h.gesehenAt = now(); h.gesehenVon = meId() }); log(`${nm(meId())} hat die Reklamation vom letzten Einsatz gelesen`); render() },
+  ceoView(g) { const gt = S.tours.filter((t) => t.g === g); sheet(gn(g), evalView([g]) + `<section class="sec"><div class="sh"><h2>Touren</h2><span>${gt.length}</span></div>${plateList(gt)}</section><section class="sec"><div class="sh"><h2>Reklamationen</h2></div>${rekList(S.rek.filter((r) => T(r.tour) && T(r.tour).g === g), false)}</section>`) },
   // Reklamation
   rek() {
     const ts = S.tours.filter((t) => S.role === 'el' || t.g === myGeb()); if (!ts.length) { toast('Keine Touren vorhanden'); return }
@@ -791,9 +969,7 @@ const A = {
   },
   rekSend() {
     const t = T($('#rTour').value), o = $('#rObj').value, txt = $('#rText').value.trim(); if (!o) { $('#err').textContent = 'Diese Tour hat keine Objekte.'; return } if (!txt) { $('#err').textContent = 'Bitte kurz beschreiben, was bemängelt wird.'; return }
-    const r = { id: uid('r'), tour: t.id, obj: o, text: txt, at: now(), by: meId(), orig: t.fa, fa: null, status: '', antwort: null, doneBy: null }
-    const inWin = t.phase === 'aktiv' || t.phase === 'angekommen' || (t.phase === 'fertig' && now() - t.endAt < 60 * MIN)
-    if (inWin) { r.fa = t.fa; r.status = 'beim Fahrer' } else routeRek(r); S.rek.push(r); log(`Reklamation ${t.id}: ${txt} → ${r.status === 'beim Fahrer' ? 'an ' + nm(t.fa) : r.fa ? 'Bereitschaft ' + nm(r.fa) : 'Entscheidung nötig'}`); closeSheet(); render(); if (r.fa) toast(r.status === 'beim Fahrer' ? 'Direkt an ' + nm(t.fa) : 'An Bereitschaft: ' + nm(r.fa)); else toast('Kein passender Fahrer, bitte entscheiden')
+    const r = rekNeu(t, o, txt); closeSheet(); render(); if (r.fa) toast(r.status === 'beim Fahrer' ? 'Direkt an ' + nm(t.fa) : 'An Bereitschaft: ' + nm(r.fa)); else toast('Kein passender Fahrer, bitte entscheiden')
   },
   rekAns(a) { const [id, ans] = a.split('|'), r = S.rek.find((x) => x.id === id); r.antwort = ans; if (ans === 'ja') { r.status = 'zugewiesen' } else routeRek(r); log(`${nm(r.orig)} zur Reklamation: ${ans === 'ja' ? 'fährt zurück' : 'kann nicht'}${ans === 'nein' ? ' → ' + (r.fa ? 'Bereitschaft ' + nm(r.fa) : 'Entscheidung nötig') : ''}`); popShown = null; render() },
   rekDone(id) { const r = S.rek.find((x) => x.id === id); r.status = 'erledigt'; r.doneBy = S.fa; log(`Reklamation erledigt von ${nm(S.fa)}`); render(); toast('Nacharbeit erledigt') },
@@ -826,6 +1002,13 @@ const A = {
   },
   schStep(id) { const d = S.schaeden.find((x) => x.id === id); d.status = 'in Reparatur'; FZ(d.fz).akte.push({ at: now(), text: 'Reparatur gestartet: ' + d.teil, by: nm(meId()) }); render(); A.fzView(d.fz) },
   schFrei(id) { const d = S.schaeden.find((x) => x.id === id), f = FZ(d.fz); d.status = 'erledigt'; if (!S.schaeden.some((x) => x.fz === f.id && x.status !== 'erledigt')) f.status = 'frei'; f.akte.push({ at: now(), text: 'Repariert und freigegeben: ' + d.teil, by: nm(meId()) }); S.tours.filter((t) => t.fz === f.id).forEach((t) => (t.kein = false)); msg(d.by, nm(meId()), f.kz + ' freigegeben', 'Das Fahrzeug ist repariert und wieder fahrbereit.'); log(`Werkstatt gibt ${f.kz} frei`); render(); A.fzView(f.id); toast(f.kz + ' freigegeben') },
+}
+// Legt eine Reklamation an: im Zeitfenster direkt an den Fahrer, sonst an die Reklamationsbereitschaft
+function rekNeu(t, oid, txt, extra = {}) {
+  const r = { id: uid('r'), tour: t.id, obj: oid, text: txt, at: now(), by: meId(), orig: t.fa, fa: null, status: '', antwort: null, doneBy: null, ...extra }
+  const inWin = t.phase === 'aktiv' || t.phase === 'angekommen' || (t.phase === 'fertig' && now() - t.endAt < 60 * MIN)
+  if (inWin) { r.fa = t.fa; r.status = 'beim Fahrer' } else routeRek(r); S.rek.push(r); log(`Reklamation ${t.id}${extra.quelle === 'kontrolle' ? ' vom Kontrollfahrer ' + nm(r.by) : ''}: ${txt} → ${r.status === 'beim Fahrer' ? 'an ' + nm(t.fa) : r.fa ? 'Bereitschaft ' + nm(r.fa) : 'Entscheidung nötig'}`)
+  return r
 }
 function routeRek(r) { const t = T(r.tour), b = S.bereit[t.g], l = b && [].concat(b[t.art] || []); if (l && l.length) { const load = (k) => S.rek.filter((x) => x.fa === k && x.status !== 'erledigt').length; r.fa = l.slice().sort((a, c) => load(a) - load(c))[0]; r.status = 'zugewiesen' } else { r.fa = null; r.status = 'entscheidung' } }
 
@@ -900,7 +1083,7 @@ async function neuLaden() { await ladeAlles(); build(); render() }
   build()
   const r = RC[ME.rolle] || (ME.rolle === 'admin' ? 'el' : ME.rolle)
   S.role = r
-  S.gl = S.kfp = S.fa = S.wsp = S.elp = S.ezp = ME.id
+  S.gl = S.kfp = S.fa = S.wsp = S.elp = S.ezp = S.ceop = ME.id
   if (ME.rolle === 'admin') { if (U.role) S.role = U.role; Object.assign(S, Object.fromEntries(Object.entries(U.sel || {}).filter(([, v]) => v && P[v]))) }
   $('#loginRoot').innerHTML = ''
   $('#appRoot').hidden = false
