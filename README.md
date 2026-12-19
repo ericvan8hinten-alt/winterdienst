@@ -50,7 +50,7 @@ Lokal: `VITE_DEMO=1 npm run dev`. Der normale Build enthält den Demo-Code nicht
 
 ## Assistent Schneemann (Sprachbedienung)
 
-Für Einsatzleiter am Standort, Gebietsleitung und Geschäftsführung gibt es oben unter dem Namen den Knopf
+Für alle Rollen gibt es oben unter dem Namen den Knopf
 „Assistent Schneemann aktivieren“. Bei einer neuen Meldung kommen ein Ton und „Neue Interaktion“, dann die Meldung
 und ein Vorschlag. Antworten: Ja, Nein, Später, Abbrechen, Nochmal. Man kann schon während der Ansage antworten
 (Knöpfe in der Leiste). Das Sprechtempo lässt sich in der Leiste einstellen (Normal, Schnell, Sehr schnell).
@@ -70,6 +70,23 @@ und ein Vorschlag. Antworten: Ja, Nein, Später, Abbrechen, Nochmal. Man kann sc
   „Wer hat nicht geantwortet?“, „Wie läuft Tour S 2?“, „Was liegt an?“, Befund, Wetter, Reklamationen.
   Fragen gehen auch mitten in einem Ablauf, die offene Frage bleibt stehen.
 - Die Geschäftsführung bekommt nur Auskunft, er ändert für sie nichts.
+- **Fahrer:** Einsatzruf vorlesen und zusagen oder absagen (mit Bestätigen aller Auftragspunkte wie am Bildschirm).
+  Vor jedem Objekt: Adresse, Kunde, Frist, Schlüsselobjekt, die letzte Reklamation (Text, Skizze oder Foto
+  liegen auf dem Bildschirm) und ob als Nächstes ein Schlüsselobjekt kommt. „Flächen hören?“ liest die Flächen.
+  Fragen: „Was steht noch an?“, „Wie lange noch?“, „Wie viele sind erledigt?“, „Flächen“, „Schlüssel“,
+  „Nächstes Objekt“, „Auftrag“, „Worauf achten?“. Befehle: „Streugut leer“ (meldet dem Einsatzleiter, dass der
+  Fahrer zum Nachladen kommt), „Nachgeladen“, „Hinweise aus/an“, „Soforthilfe“, „Hindernis“, „Schaden“.
+  Ein Befehl mitten in einer offenen Frage wird ausgeführt, die Frage kommt danach wieder.
+- **Hinweise stumm:** Mit dem Schalter „Objekt-Hinweise vorlesen“ (oder „Hinweise aus“) sagt Schneemann nur noch
+  die Adresse. Bekommt derselbe Fahrer an einem Objekt erneut eine Reklamation, obwohl er dort schon einen
+  Hinweis bestätigt oder eine Reklamation hatte, erscheint bei Einsatzleiter und Gebietsleitung die rote Meldung
+  „Gespräch nötig“ (mit Angabe, ob die Hinweise stumm waren). Sie wird mit „Gespräch vereinbart“ abgeschlossen.
+- **Nachladen:** „Streugut leer“ erscheint beim Einsatzleiter als „Streuplatz besetzen“. Sein Ja schickt dem
+  Fahrer „Streuplatz ist besetzt“. Jede Nachladung wird an der Tour gespeichert und in der Auswertung gezählt
+  (Anzahl Nachladungen und betroffene Touren). Die Menge wird nicht abgefragt.
+- **Kontrollfahrer:** Kontrollfahrt bestätigen, „Wie viele Punkte noch?“. **Zentrale:** offene Fälle mit den
+  Antwortknöpfen per Nummer oder Stichwort beantworten. **Werkstatt:** Schadensmeldung mit denselben Antworten
+  wie im Fenster („Komme sofort“, „Nach dem Einsatz“ …).
 - Headset: per Bluetooth mit dem Handy verbinden, der Browser nimmt das Mikrofon, das das Handy gewählt hat.
 - Spracherkennung braucht Chrome, Edge oder Safari. In anderen Browsern liest er vor, Antworten werden getippt.
 - Der Bildschirm bleibt an, solange er aktiv ist. Mit gesperrtem Handy hört kein Browser zu.
