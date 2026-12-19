@@ -136,3 +136,11 @@ input[type=range]{width:100%;accent-color:var(--orange);height:34px}
 .login input{font-size:22px;letter-spacing:.02em}
 .login .lbl{margin:8px 0 -6px}
 .lade{max-width:440px;margin:0 auto;padding:80px 24px;color:var(--mute);text-align:center}
+/* Nacharbeit, Hinweise vom letzten Einsatz, Auftrags-Checkliste */
+.alarm{background:var(--rotb);color:var(--ink);border-radius:18px;padding:16px;display:flex;flex-direction:column;gap:8px}.alarm b.t{color:var(--rot)}
+.hero .alarm{background:#5a1d1d;color:#fff}.hero .alarm span,.hero .alarm p{color:#ffd9d9}.hero .alarm b.t{color:#ffb4b4}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.pair figure{margin:0;display:flex;flex-direction:column;gap:4px}.pair figcaption{font-size:12.5px;color:var(--mute)}.pair img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:var(--panel2)}
+.auftrag{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}.auftrag li{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,1fr);gap:10px;padding:8px 12px;border-radius:12px;background:var(--night2)}.auftrag li b{font-size:12.5px;color:#a9bad1;font-weight:600}.auftrag li span{font-weight:700}
+.sbd .auftrag li{background:var(--panel)}.sbd .auftrag li b{color:var(--mute)}
+.hero .auftrag li span{color:#fff}
+.swipe .auftrag li,.sbd .auftrag li{background:var(--panel)}.swipe .auftrag li b,.sbd .auftrag li b{color:var(--mute)}.swipe .auftrag li span,.sbd .auftrag li span{color:var(--ink)}

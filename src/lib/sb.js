@@ -1,14 +1,22 @@
 // Supabase-Verbindung, Anmeldung per Telefon, Fotos
 import { createClient } from '@supabase/supabase-js'
+import { demoClient, demoBereit, demoZuruecksetzen } from './demo.js'
+
+// Demo-Build (VITE_DEMO=1): keine Anmeldung, Daten nur im Browser, keine echte Datenbank
+export const DEMO = import.meta.env.VITE_DEMO === '1'
+// Eigene Schlüssel im Browser-Speicher, damit Demo und echte App sich nicht mischen
+export const KEYPFX = DEMO ? 'wd-demo:' : ''
 
 const SB_URL = import.meta.env.VITE_SUPABASE_URL ?? ''
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? ''
-export const configured = Boolean(SB_URL && KEY)
+export const configured = DEMO || Boolean(SB_URL && KEY)
 
-export const sb = createClient(SB_URL || 'https://example.supabase.co', KEY || 'missing-key', {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
-  realtime: { params: { eventsPerSecond: 20 } },
-})
+export const sb = DEMO
+  ? demoClient()
+  : createClient(SB_URL || 'https://example.supabase.co', KEY || 'missing-key', {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+      realtime: { params: { eventsPerSecond: 20 } },
+    })
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
@@ -36,6 +44,12 @@ function loginErr(e) {
 // Zeigt den Anmeldebildschirm, bis die Person angemeldet und freigeschaltet ist.
 // Gibt die Person aus der Tabelle "personen" zurück.
 export async function anmelden(root, { titel = 'Winterdienst' } = {}) {
+  if (DEMO) {
+    await demoBereit()
+    demoLeiste()
+    const { data } = await sb.rpc('anmeldung_abschliessen')
+    return data
+  }
   if (!configured) {
     root.innerHTML = `<div class="login"><h1>${esc(titel)}</h1><p>Die App ist noch nicht mit der Datenbank verbunden. In <code>.env.production</code> fehlen Project URL und Key.</p></div>`
     return new Promise(() => {})
@@ -116,7 +130,36 @@ async function personLaden() {
   return data
 }
 
+// Hinweisleiste oben im Demo-Modus: Wechsel zwischen App und Backoffice, Zurücksetzen
+function demoLeiste() {
+  const el = document.createElement('div')
+  el.className = 'demobar'
+  el.innerHTML = `<b>Demo</b><span>ohne Anmeldung · Testdaten nur auf diesem Gerät</span>
+    <a href="./">App</a><a href="backoffice.html">Backoffice</a><button type="button">Zurücksetzen</button>`
+  const st = document.createElement('style')
+  st.textContent = `.demobar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 12px;background:#ff6a13;color:#fff;font:600 13px/1.3 system-ui,sans-serif;position:relative;z-index:5}
+    .demobar span{font-weight:400;flex:1 1 auto}.demobar a{color:#fff}.demobar button{background:#fff;color:#b84400;border:0;border-radius:6px;padding:4px 10px;font:inherit;cursor:pointer}`
+  document.head.append(st)
+  document.body.prepend(el)
+  const b = el.querySelector('button')
+  let armed = false
+  b.onclick = () => {
+    if (!armed) {
+      armed = true
+      b.textContent = 'Wirklich alles zurücksetzen?'
+      setTimeout(() => {
+        armed = false
+        b.textContent = 'Zurücksetzen'
+      }, 4000)
+      return
+    }
+    demoZuruecksetzen()
+    location.reload()
+  }
+}
+
 export async function abmelden() {
+  if (DEMO) return location.reload()
   await sb.auth.signOut()
   location.reload()
 }
