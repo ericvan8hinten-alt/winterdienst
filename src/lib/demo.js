@@ -3,10 +3,11 @@
 // zur echten Datenbank. Einsatz-App und Backoffice teilen sich die Daten über
 // localStorage und sehen Änderungen des anderen Tabs sofort (BroadcastChannel).
 
-const DBKEY = 'wd-demo:db-v1'
+// v2: neue Beispieldaten (Prioritätsobjekte, Geschäftsführung)
+const DBKEY = 'wd-demo:db-v2'
 const FILEKEY = 'wd-demo:fotos-v1'
 const PK = (t) => (t === 'einstellungen' ? 'key' : 'id')
-const DOCS = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'schaeden', 'reklamationen', 'schluessel', 'einschaetzungen', 'bereitschaft', 'nachrichten', 'fahrzeug_status', 'einsatz_status']
+const DOCS = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'schaeden', 'reklamationen', 'schluessel', 'einschaetzungen', 'bereitschaft', 'nachrichten', 'fahrzeug_status', 'einsatz_status', 'objektkontrollen', 'objekt_hinweise']
 const MASTER = ['standorte', 'rollen', 'personen', 'kunden', 'fahrzeuge', 'touren', 'objekte', 'kontrollpunkte']
 
 export const DEMO_PERSON = { id: 'demo-admin', name: 'Demo Admin', rolle: 'admin', standort: null, tel: '0151 0000000', tel_login: '491510000000', aktiv: true, notiz: 'Nur im Demo-Modus', auth_user_id: '00000000-0000-0000-0000-000000000000' }
@@ -251,7 +252,7 @@ async function rpc(name, args = {}) {
     const p2 = (n) => String(n).padStart(2, '0')
     const eid = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}${p2(d.getMinutes())}`
     const snap = {}
-    const leeren = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'reklamationen', 'einschaetzungen', 'bereitschaft', 'einsatz_status', 'nachrichten']
+    const leeren = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'reklamationen', 'einschaetzungen', 'bereitschaft', 'einsatz_status', 'nachrichten', 'objektkontrollen']
     leeren.forEach((t) => (snap[t] = Object.fromEntries((db.tables[t] || []).map((r) => [r.id, r.data]))))
     db.tables.einsaetze.push({ id: eid, name: args.einsatz_name, ende_at: nowIso(), snapshot: snap, abgeschlossen_von: DEMO_PERSON.id })
     const weg = leeren.map((t) => [t, db.tables[t] || []])

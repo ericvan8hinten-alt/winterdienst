@@ -3,7 +3,7 @@
 import { sb, KEYPFX } from '../lib/sb.js'
 
 export const MASTER = ['standorte', 'rollen', 'personen', 'kunden', 'fahrzeuge', 'touren', 'objekte', 'kontrollpunkte', 'einstellungen']
-export const DOCS = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'schaeden', 'reklamationen', 'schluessel', 'einschaetzungen', 'bereitschaft', 'nachrichten', 'fahrzeug_status', 'einsatz_status']
+export const DOCS = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'schaeden', 'reklamationen', 'schluessel', 'einschaetzungen', 'bereitschaft', 'nachrichten', 'fahrzeug_status', 'einsatz_status', 'objektkontrollen', 'objekt_hinweise']
 
 // D.master[tabelle] = Map(id → Zeile), D.docs[tabelle] = Map(id → data)
 export const D = { master: {}, docs: {}, log: [] }
