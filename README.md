@@ -109,6 +109,44 @@ und ein Vorschlag. Antworten: Ja, Nein, Später, Abbrechen, Nochmal. Man kann sc
 
 Code: `src/einsatz/schneemann.js`. Die Anbindung an die App steht in `src/einsatz/app.js` unter „Assistent Schneemann“.
 
+### Schneemann mit Sprachmodell
+
+Freie Sätze („aktiviere alle Touren“, „mach K 1 und K 3 raus, sofort, nur streuen“, „wie schaut es draußen aus?“)
+versteht Schneemann über ein Sprachmodell (Claude). Die Server-Funktion `supabase/functions/schneemann` übersetzt den
+Satz in einen Befehl, den die App kennt, eine Frage, eine Antwort auf die offene Frage oder eine kurze Rückfrage
+(„Für welchen Standort?“). Ausgeführt wird nur in der App, über dieselben Formulare wie am Bildschirm, mit
+Zusammenfassung und Ja. Darf eine Rolle etwas nicht (Gebietsleitung ruft nicht selbst aus), sagt er das und bietet
+an, was die Rolle stattdessen tun kann.
+
+- Kurze Antworten auf eine offene Frage (Ja, Nein, Später, eine Nummer) erkennt die App selbst, ohne Wartezeit.
+- An das Modell gehen der erkannte Text, die letzten Sätze des Gesprächs und eine kurze Lage (Touren, Standorte,
+  Fahrernamen, offene Meldungen). Keine Tonaufnahme.
+- Ohne Netz, ohne eingerichtete Funktion oder bei einer Störung nutzt Schneemann die eingebauten Befehle und zeigt
+  das im Schneemann-Feld an. Nach 1 bis 5 Minuten versucht er es wieder.
+- Pro Person höchstens 1.500 Anfragen am Tag, die Demo zusammen höchstens 800 (Tabelle `schneemann_nutzung`).
+- Modell: Claude Opus 5.5 mit geringer Denktiefe. Mit dem Secret `SCHNEEMANN_MODELL` lässt sich ein anderes setzen,
+  zum Beispiel `claude-sonnet-5-5` oder `claude-haiku-5-5`, wenn es schneller antworten soll.
+
+Einrichten (einmalig):
+
+1. `supabase/schema.sql` im SQL Editor erneut ausführen (neue Tabelle für den Tageszähler).
+2. Einen API-Schlüssel für Claude anlegen: platform.claude.com, API Keys.
+3. Funktion hochladen, entweder per Kommandozeile:
+   ```
+   npx supabase login
+   npx supabase link --project-ref <Projekt-ID>
+   npx supabase secrets set ANTHROPIC_API_KEY=<Schlüssel>
+   npx supabase functions deploy schneemann --no-verify-jwt
+   ```
+   oder im Supabase-Dashboard unter Edge Functions: neue Funktion `schneemann` mit dem Inhalt von
+   `supabase/functions/schneemann/index.ts`, „Verify JWT“ aus, und unter Edge Functions, Secrets den Eintrag
+   `ANTHROPIC_API_KEY`. „Verify JWT“ muss aus sein, weil der öffentliche Schlüssel kein JWT ist. Die Funktion prüft
+   die Anmeldung selbst und lässt nur aktive Mitarbeiter zu.
+4. Für die Demo zusätzlich das Secret `SCHNEEMANN_DEMO=an` setzen. Ohne dieses Secret nutzt die Demo nur die
+   eingebauten Befehle.
+
+Test: `lasttest/schneemann-ki.cjs` spielt die Abläufe mit nachgestellten Antworten des Modells durch.
+
 ## Abläufe im Einsatz (Auszug)
 
 - **Fahrer-Auftrag:** Einsatzleiter oder Gebietsleitung legen beim Ruf Tätigkeit, Start, Beladen, Nachbereitung

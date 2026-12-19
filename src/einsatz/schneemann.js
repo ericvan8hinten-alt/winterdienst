@@ -10,6 +10,7 @@
 // der Assistent den Bildschirm wach, solange er aktiv ist.
 import './schneemann.css'
 import { t as uebersetze, sprache, spracheInfo, zuDeutsch, deText, beiSprachwechsel } from '../lib/i18n.js'
+import { sb, DEMO } from '../lib/sb.js'
 
 // Alle Rollen, jede mit ihren eigenen Abläufen: Einsatzleiter am Standort (Standortleitung), Gebietsleitung,
 // Geschäftsführung, Fahrer, Kontrollfahrer, Einsatzzentrale, Werkstatt
@@ -92,9 +93,11 @@ beiSprachwechsel(() => {
   if (on && !spricht) hoerenStart()
 })
 
-function sagen(text, { merken = true } = {}) {
-  // Schneemann denkt deutsch, gesprochen wird in der gewählten Sprache
-  const t = sprechText(sprache() === 'de' ? text : uebersetze(String(text)))
+function sagen(text, { merken = true, roh = false } = {}) {
+  // Schneemann denkt deutsch, gesprochen wird in der gewählten Sprache.
+  // roh: Text kommt schon in der gewählten Sprache (vom Sprachmodell)
+  const t = sprechText(roh || sprache() === 'de' ? text : uebersetze(String(text)))
+  merke('schneemann', t)
   if (merken) letzteAnsage = t
   zeigeGesagt(t)
   if (!kannSprechen || !on) return Promise.resolve()
@@ -207,7 +210,7 @@ function ask(text, { parse = jaNein, key = null, hilfe = 'Ja oder nein?', tasten
   return new Promise((resolve) => {
     if (!on) return resolve({ abbruch: true })
     // Die Frage gilt sofort, so kann man schon während der Ansage antworten
-    frage = { parse, resolve, key, hilfe, tasten, timer: null }
+    frage = { parse, resolve, key, hilfe, tasten, timer: null, text }
     status()
     sagen(text).then(() => {
       if (frage && frage.resolve === resolve) {
@@ -240,25 +243,143 @@ function verstehen(roh, { deutsch = false } = {}) {
   if (NOCHMAL.test(t)) { schweigen(); return sagen(letzteAnsage || 'Ich habe noch nichts gesagt.', { merken: false }) }
   if (/^(hilfe|was kannst du)/.test(t)) return hilfe()
 
+  merke('person', roh)
   if (frage) {
     if (ABBRUCH.test(t)) return antwort({ abbruch: true })
+    // Kurze Antworten (ja, nein, später, eine Nummer) erkennt die App selbst, das geht sofort
     const r = frage.parse(t, roh)
     if (r) return antwort(r)
-    // Ein Befehl ("nachgeladen") hat Vorrang: offene Frage zurückstellen, Befehl danach ausführen
-    const bf = befehl(t, roh)
-    if (bf) { naechster = bf; wieder = frage.key || null; return antwort({ spaeter: true, stumm: true }) }
-    // Zwischenfrage beantworten, die offene Frage bleibt stehen
-    const a = fragen(t)
-    if (a) return sagen(a, { merken: false })
-    schweigen()
-    return sagen('Nicht verstanden. ' + frage.hilfe, { merken: false })
+    if (kiBereit()) return kiVerstehen(roh, t, angesprochen)
+    return regelnMitFrage(t, roh)
   }
+  // Freie Sätze versteht das Sprachmodell; ohne Netz die eingebauten Regeln
+  if (kiBereit()) return kiVerstehen(roh, t, angesprochen)
+  return regeln(t, roh, angesprochen)
+}
+
+// Eingebaute Regeln (ohne Sprachmodell oder wenn es nicht erreichbar ist)
+function regelnMitFrage(t, roh) {
+  // Ein Befehl ("nachgeladen") hat Vorrang: offene Frage zurückstellen, Befehl danach ausführen
+  const bf = befehl(t, roh)
+  if (bf) return befehlNachFrage(bf)
+  // Zwischenfrage beantworten, die offene Frage bleibt stehen
+  const a = fragen(t)
+  if (a) return sagen(a, { merken: false })
+  schweigen()
+  return sagen('Nicht verstanden. ' + frage.hilfe, { merken: false })
+}
+function regeln(t, roh, angesprochen) {
   const b = befehl(t, roh)
   if (b) return starte(b)
   const a = fragen(t)
   if (a) return sagen(a)
   if (angesprochen) return sagen('Nicht verstanden. Frag zum Beispiel: Wie viele Touren sind draußen?')
   // sonst: Gespräch im Hintergrund, nicht reagieren
+}
+function befehlNachFrage(bf) {
+  naechster = bf
+  wieder = frage.key || null
+  return antwort({ spaeter: true, stumm: true })
+}
+
+// ---------- Sprachmodell (Server-Funktion "schneemann") ----------
+// Das Modell führt nichts aus. Es übersetzt den Satz in einen Befehl, den die Regeln oben kennen,
+// eine Frage, eine Antwort auf die offene Frage oder eine kurze Rückfrage.
+const KI_URL = import.meta.env.VITE_SUPABASE_URL ? import.meta.env.VITE_SUPABASE_URL.replace(/\/$/, '') + '/functions/v1/schneemann' : ''
+const KI_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
+const KI_AUS = import.meta.env.VITE_SCHNEEMANN_KI === 'aus'
+let kiPause = 0 // bis wann das Modell als nicht erreichbar gilt
+let kiSeq = 0
+let denkt = false
+let verlauf = []
+function merke(wer, text) {
+  if (!text) return
+  verlauf.push({ wer, text: String(text).slice(0, 400) })
+  if (verlauf.length > 12) verlauf = verlauf.slice(-12)
+}
+const kiBereit = () => !!KI_URL && !KI_AUS && Date.now() > kiPause && (typeof navigator === 'undefined' || navigator.onLine !== false)
+function kiHinweis(t) { if (ui.ki) { ui.ki.textContent = t; ui.ki.hidden = !t } }
+
+function kiLage() {
+  const L = api.lage()
+  return {
+    uhrzeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }),
+    rolle: L.rolle, name: L.name, eigenerStandort: L.geb, nurLesen: L.nurLesen,
+    standorte: L.standorte,
+    touren: L.touren.map((x) => ({ tour: x.id, standort: x.g, fahrer: x.fa, phase: x.phase, status: x.stat, erledigt: x.erledigt, objekte: x.objekte, gerufen: x.gerufen, ohneAntwort: x.keineAntwort, abgesagt: x.absage })),
+    meldungen: (L.meldungen || []).slice(0, 15).map((m) => m.text),
+    offeneFaelle: L.faelle, einschaetzung: L.ein, kontrolle: L.kontrolle,
+    fahrer: L.fahrer || undefined, kontrollfahrer: L.role === 'kf' ? L.kontrollfahrer : undefined,
+  }
+}
+
+async function kiFragen(text) {
+  const ctl = new AbortController()
+  const zeit = setTimeout(() => ctl.abort(), 12000)
+  try {
+    let auth = 'Bearer ' + KI_KEY
+    const kopf = { 'Content-Type': 'application/json', apikey: KI_KEY }
+    if (DEMO) kopf['x-schneemann-demo'] = '1'
+    else {
+      const { data } = await sb.auth.getSession()
+      if (data && data.session) auth = 'Bearer ' + data.session.access_token
+    }
+    kopf.Authorization = auth
+    const res = await fetch(KI_URL, {
+      method: 'POST', headers: kopf, signal: ctl.signal,
+      body: JSON.stringify({ text, rolle: api.lage().role, sprache: sprache(), lage: kiLage(), verlauf: verlauf.slice(0, -1), frage: frage ? { text: frage.text, hilfe: frage.hilfe } : null }),
+    })
+    const j = await res.json().catch(() => null)
+    if (!res.ok || !j || !j.art) {
+      // Nicht eingerichtet oder Limit: eine Weile mit den Regeln weiterarbeiten
+      kiPause = Date.now() + (res.status === 429 ? 3600e3 : 5 * 60e3)
+      kiHinweis(uebersetze('Sprachmodell nicht verbunden, Schneemann nutzt die eingebauten Befehle.'))
+      return null
+    }
+    kiHinweis('')
+    return j
+  } catch (e) {
+    kiPause = Date.now() + 60e3
+    kiHinweis(uebersetze('Sprachmodell nicht erreichbar, Schneemann nutzt die eingebauten Befehle.'))
+    return null
+  } finally {
+    clearTimeout(zeit)
+  }
+}
+
+async function kiVerstehen(roh, t, angesprochen) {
+  const seq = ++kiSeq
+  const f = frage
+  denkt = true
+  status()
+  const r = await kiFragen(roh)
+  if (seq !== kiSeq) return // inzwischen wurde schon wieder etwas gesagt
+  denkt = false
+  status()
+  if (!on) return
+  // Die offene Frage ist inzwischen anders beantwortet oder geschlossen
+  const offen = frage && frage === f ? frage : null
+  if (!r) return offen ? regelnMitFrage(t, roh) : regeln(t, roh, angesprochen)
+  const bt = norm(r.befehl)
+  if (r.art === 'antwort_auf_frage' && offen) {
+    const a = offen.parse(bt, r.befehl)
+    if (a) return antwort(a)
+    return sagen('Nicht verstanden. ' + offen.hilfe, { merken: false })
+  }
+  if (r.art === 'befehl' || (r.art === 'antwort_auf_frage' && !offen)) {
+    const bf = befehl(bt, r.befehl)
+    if (!bf) return r.text ? sagen(r.text, { roh: true }) : sagen('Das kann ich hier nicht auslösen. Bitte am Bildschirm.')
+    return offen ? befehlNachFrage(bf) : starte(bf)
+  }
+  if (r.art === 'frage') {
+    const a = fragen(bt)
+    if (a) return sagen(a, { merken: !offen })
+    if (r.text) return sagen(r.text, { roh: true, merken: !offen })
+  }
+  if (r.art === 'ignorieren' && !angesprochen && !offen) return
+  if (r.text) return sagen(r.text, { roh: true, merken: !offen })
+  if (offen) return sagen('Nicht verstanden. ' + offen.hilfe, { merken: false })
+  if (angesprochen) return sagen('Nicht verstanden. Frag zum Beispiel: Wie viele Touren sind draußen?')
 }
 
 // Abläufe laufen nacheinander, nie zwei gleichzeitig
@@ -956,11 +1077,29 @@ function fahrerBefehl(t, L) {
 }
 
 // ---------- Befehle ohne Meldung ----------
+// "Touren aktivieren", "Einsatz starten", "alle rausschicken" … meint: Einsatz rufen
+const EINSATZ_WORT = /(einsatz (vorbereiten|ausrufen|starten|losschicken)|touren? (rufen|ausrufen|raus|aktivier|losschick|rausschick|starten|losfahren)|ausrufen|aktivier\w* (die |alle )?(touren?|fahrer|einsatz)|(alle|fahrer|touren?) (raus|losschicken|rausschicken))/
+function standortAus(t, L) {
+  return L.standorte.find((s) => norm(s.n).split(' ').some((w) => w.length > 3 && t.includes(w))) || null
+}
+async function empfehlenAblauf(st, t) {
+  await api.run('empf', st.id)
+  await warte(30)
+  if (!sheetOffen()) return sagen(toastText() || 'Dort ist schon alles gerufen oder angefragt.')
+  const ts = tourenAus(t, waehlbar())
+  if (ts.length) tourenSetzen(ts)
+  else if (!gewaehlt().length) tourenSetzen(waehlbar())
+  const r = await ask(`Einsatz-Empfehlung für ${liste(gewaehlt().map(tourSprech))} an ${st.n} senden?`)
+  if (!r.ja) { api.closeSheet(); return erledigtNicht(r) }
+  await api.run('empfSend', st.id)
+  return ergebnis('Empfehlung gesendet.')
+}
 function befehl(t) {
   const L = api.lage()
   if (L.role === 'fa') return fahrerBefehl(t, L)
-  if (L.nurLesen) return /\b(ausrufen|rufen|vorbereiten|anfragen|empfehlen|zustimmen|einschatzung)\b/.test(t) ? () => sagen('Als Geschäftsführung kann ich für dich nur vorlesen.') : null
-  if (L.role === 'gl' && /(einsatz (vorbereiten|ausrufen|starten)|touren? (rufen|ausrufen|raus)|ausrufen)/.test(t)) {
+  const istFrage = /^(wie|was|wann|wo|welche|wer|sind|ist|gibt|hat|haben)\b/.test(t)
+  if (L.nurLesen) return /\b(ausrufen|rufen|vorbereiten|anfragen|empfehlen|zustimmen|einschatzung)\b/.test(t) || (!istFrage && EINSATZ_WORT.test(t)) ? () => sagen('Als Geschäftsführung kann ich für dich nur vorlesen.') : null
+  if (L.role === 'gl' && !istFrage && EINSATZ_WORT.test(t)) {
     return async () => {
       const ids = L.touren.filter((x) => x.g === L.geb)
       const vor = tourenAus(t, ids.map((x) => x.id))
@@ -980,20 +1119,22 @@ function befehl(t) {
     }
   }
   if ((L.role === 'gl' || L.role === 'el') && /kontrollfahrt (anfragen|anfordern|bestellen|losschicken)|kontrollfahrt bitte/.test(t)) return kfDialog
-  if (L.role === 'el' && /einsatz empfehlen/.test(t)) {
-    const st = L.standorte.find((s) => norm(s.n).split(' ').some((w) => w.length > 3 && t.includes(w)))
-    if (!st) return () => sagen('Für welchen Standort? Sag zum Beispiel: Einsatz empfehlen für ' + (L.standorte[0] || { n: 'Spandau' }).n + '.')
+  // Die Gebietsleitung ruft nicht selbst aus, sie empfiehlt dem Einsatzleiter einen Einsatz
+  if (L.role === 'el' && !istFrage && (/einsatz empfehlen/.test(t) || EINSATZ_WORT.test(t))) {
+    const st = standortAus(t, L)
+    const empfehlen = /empfehl/.test(t)
     return async () => {
-      await api.run('empf', st.id)
-      await warte(30)
-      if (!sheetOffen()) return sagen(toastText() || 'Dort ist schon alles gerufen oder angefragt.')
-      const ts = tourenAus(t, waehlbar())
-      if (ts.length) tourenSetzen(ts)
-      else if (!gewaehlt().length) tourenSetzen(waehlbar())
-      const r = await ask(`Empfehlung für ${liste(gewaehlt().map(tourSprech))} an ${st.n} senden?`)
-      if (!r.ja) { api.closeSheet(); return erledigtNicht(r) }
-      await api.run('empfSend', st.id)
-      return ergebnis('Empfehlung gesendet.')
+      let s2 = st
+      if (!s2 && L.standorte.length === 1) s2 = L.standorte[0]
+      if (!s2) {
+        const r = await ask(empfehlen ? 'Für welchen Standort?' : 'Ausrufen macht der Einsatzleiter am Standort. Für welchen Standort soll ich einen Einsatz empfehlen?', {
+          parse: (x) => { const f = standortAus(x, L); return f ? { st: f } : NEIN.test(x) ? { nein: true } : null },
+          hilfe: 'Standort nennen, zum Beispiel ' + L.standorte.map((x) => x.n).slice(0, 2).join(' oder ') + '.',
+        })
+        if (!r.st) return erledigtNicht(r)
+        s2 = r.st
+      }
+      return empfehlenAblauf(s2, t)
     }
   }
   if (L.role === 'gl') {
@@ -1035,9 +1176,9 @@ function bauen() {
     <form class="snowtype" id="snowForm"><input id="snowIn" type="text" placeholder="Tippen, z. B. Wie viele Touren sind draußen?" aria-label="An Schneemann" autocomplete="off"><button class="btn sm" type="submit">Senden</button></form>
     <div class="snowtempo" role="group" aria-label="Sprechtempo"><span>Tempo</span>${TEMPI.map(([v, l]) => `<button type="button" data-tempo="${v}" aria-pressed="${+v === tempo}">${l}</button>`).join('')}</div>
     <button type="button" class="snowstumm" id="snowStumm" aria-pressed="${!stumm}" hidden>Objekt-Hinweise vorlesen</button>
-    <p class="snowhint" id="snowHint"></p>`
+    <p class="snowhint" id="snowKi" hidden></p><p class="snowhint" id="snowHint"></p>`
   document.querySelector('header.top').after(p)
-  ui = { stumm: p.querySelector('#snowStumm'), btn, p, st: p.querySelector('#snowSt'), said: p.querySelector('#snowSaid'), heard: p.querySelector('#snowHeard'), ans: p.querySelector('#snowAns'), hinweis: p.querySelector('#snowHint') }
+  ui = { stumm: p.querySelector('#snowStumm'), btn, p, st: p.querySelector('#snowSt'), said: p.querySelector('#snowSaid'), heard: p.querySelector('#snowHeard'), ans: p.querySelector('#snowAns'), hinweis: p.querySelector('#snowHint'), ki: p.querySelector('#snowKi') }
   p.querySelector('#snowOff').onclick = () => aus(true)
   ui.stumm.onclick = () => { stummSetzen(!stumm); sagen(stumm ? 'Objekt-Hinweise stumm.' : 'Objekt-Hinweise an.', { merken: false }) }
   p.querySelector('#snowForm').onsubmit = (e) => {
@@ -1078,7 +1219,7 @@ function status() {
   ui.btn.querySelector('.tx').textContent = on ? 'Schneemann ist aktiv' : 'Assistent Schneemann aktivieren'
   ui.p.hidden = !on
   ui.p.dataset.st = spricht ? 'spricht' : frage ? 'frage' : hoert ? 'hoert' : 'still'
-  ui.st.textContent = frage ? 'Wartet auf deine Antwort' + (spricht ? ' · spricht' : '') : spricht ? 'Schneemann spricht' : hoert ? 'Schneemann hört zu' : SR ? 'Schneemann ist bereit' : 'Schneemann liest vor'
+  ui.st.textContent = denkt ? uebersetze('Schneemann überlegt …') : frage ? 'Wartet auf deine Antwort' + (spricht ? ' · spricht' : '') : spricht ? 'Schneemann spricht' : hoert ? 'Schneemann hört zu' : SR ? 'Schneemann ist bereit' : 'Schneemann liest vor'
   ui.ans.hidden = !frage
 }
 

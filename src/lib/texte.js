@@ -1306,6 +1306,12 @@ Kontrollfahrt angefragt von {}, Start {}, {} Punkte | Inspection drive requested
 {} Fälle | {} cases | {} vaka | {} حالات
 {} Punkte | {} points | {} nokta | {} نقاط
 neueste zuerst | newest first | en yeni önce | الأحدث أولًا
+Schneemann überlegt … | Snowman is thinking … | Kardan Adam düşünüyor … | رجل الثلج يفكر …
+Sprachmodell nicht verbunden, Schneemann nutzt die eingebauten Befehle. | Language model not connected, Snowman uses the built-in commands. | Dil modeli bağlı değil, Kardan Adam yerleşik komutları kullanıyor. | النموذج اللغوي غير متصل، رجل الثلج يستخدم الأوامر المدمجة.
+Sprachmodell nicht erreichbar, Schneemann nutzt die eingebauten Befehle. | Language model unreachable, Snowman uses the built-in commands. | Dil modeline ulaşılamıyor, Kardan Adam yerleşik komutları kullanıyor. | تعذّر الوصول إلى النموذج اللغوي، رجل الثلج يستخدم الأوامر المدمجة.
+Das kann ich hier nicht auslösen. Bitte am Bildschirm. | I can't trigger that here. Please use the screen. | Bunu buradan başlatamıyorum. Lütfen ekranı kullan. | لا أستطيع تنفيذ ذلك هنا. يرجى استخدام الشاشة.
+Ausrufen macht der Einsatzleiter am Standort. Für welchen Standort soll ich einen Einsatz empfehlen? | The operations lead calls out. For which location should I recommend an operation? | Göreve çağırmayı operasyon şefi yapar. Hangi lokasyon için görev önereyim? | الاستدعاء يقوم به قائد العمليات. لأي موقع أوصي بعملية؟
+Für welchen Standort? | For which location? | Hangi lokasyon için? | لأي موقع؟
 `
 
 const T = {}
