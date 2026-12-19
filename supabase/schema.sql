@@ -505,3 +505,29 @@ insert into rollen (id, name, ebene, geraet, rechte) values
  ('admin','Administrator','F','web','{stammdaten,benutzer,ziele,bewertung}'),
  ('geschaeftsfuehrung','Geschäftsführung','F','beides','{wetter,bewertung}')
 on conflict (id) do nothing;
+
+-- ---------------------------------------------------------------------
+-- 11. Schneemann mit Sprachmodell: Anfragen pro Tag zählen (Schutz vor Missbrauch und Kosten)
+--     Nur die Server-Funktion "schneemann" schreibt hier (mit dem Service-Schlüssel).
+-- ---------------------------------------------------------------------
+create table if not exists schneemann_nutzung (
+  tag    date not null default (now() at time zone 'Europe/Berlin')::date,
+  wer    text not null,
+  anzahl integer not null default 0,
+  primary key (tag, wer)
+);
+alter table schneemann_nutzung enable row level security;
+
+create or replace function schneemann_zaehlen(wer text) returns integer
+language sql security definer set search_path = public as $$
+  insert into schneemann_nutzung as n (tag, wer, anzahl)
+  values ((now() at time zone 'Europe/Berlin')::date, wer, 1)
+  on conflict (tag, wer) do update set anzahl = n.anzahl + 1
+  returning anzahl;
+$$;
+revoke all on function schneemann_zaehlen(text) from public, anon, authenticated;
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant execute on function schneemann_zaehlen(text) to service_role;
+  end if;
+end $$;
