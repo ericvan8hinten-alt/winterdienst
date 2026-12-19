@@ -1,5 +1,3 @@
-// Durchspielen aller Schneemann-Abläufe im Demo-Build mit nachgebildeter Sprachein- und -ausgabe.
-// VITE_DEMO=1 npx vite build --base=./ --outDir /tmp/demo; (cd /tmp/demo && python3 -m http.server 4173) ; node lasttest/schneemann-ablaeufe.cjs
 const { chromium } = require('playwright')
 const PORT = process.env.PORT || 4173
 ;(async () => {
@@ -21,7 +19,7 @@ const PORT = process.env.PORT || 4173
   const last = async () => (await p.evaluate(() => window.__spoken)).slice(-1)[0]
   const say = async (t, ms = 350) => { await p.evaluate((t) => window.__say(t), t); await wait(ms); const l = await last(); console.log('  »' + t + '« → ' + l); return l }
   const check = (name, ok) => { console.log((ok ? '  ✓ ' : '  ✗ ') + name); if (!ok) fails++ }
-  const logTxt = () => p.$eval('.hist', (e) => e.textContent)
+  const logTxt = () => p.evaluate(() => JSON.parse(localStorage.getItem('wd-demo:db-v2')).tables.protokoll.map((x) => x.text).reverse().join(' | '))
   const db = (fn, arg) => p.evaluate(([f, a]) => { const d = JSON.parse(localStorage.getItem('wd-demo:db-v2')); new Function('db', 'a', f)(d, a); localStorage.setItem('wd-demo:db-v2', JSON.stringify(d)) }, [fn, arg])
   const rolle = async (txt) => { await p.click('[data-act=menu]'); await p.click(`#sheet .rcard:has-text("${txt}")`); await wait(300) }
   const neu = async () => { await p.reload(); await p.waitForSelector('#appRoot:not([hidden])'); await wait(200) }
@@ -90,6 +88,66 @@ const PORT = process.env.PORT || 4173
   await say('abbrechen', 400)
   check('Abbrechen schließt Formular', !(await p.isVisible('#sheet.on')))
 
+  console.log('9 Fahrer: Einsatzruf, nächstes Objekt, Nachladen')
+  await p.click('[data-act=menu]'); await p.click('#sheet [data-chip=conf][data-val=tap]'); await wait(200); await p.click('#sheet [data-act=close]').catch(() => {})
+  await rolle('· K-01 ·'); await wait(300)
+  check('Schneemann-Knopf beim Fahrer', await p.isVisible('#snowBtn'))
+  await anschalten(); await wait(1500)
+  console.log('  Ansage: ' + await last())
+  await say('zusagen', 700)
+  check('Fahrer hat zugesagt', /bestätigt den Auftrag und sagt zu für K-01/.test(await logTxt()))
+  await p.click('[data-act=angekommen]'); await wait(200); await p.click('[data-act=start]'); await wait(1600)
+  console.log('  Ansage: ' + await last())
+  await say('ja', 500)
+  await say('was steht noch an')
+  await say('wie viele sind erledigt')
+  await say('streugut leer', 500); await say('ja', 600)
+  check('Nachladen gemeldet', /K-01\): Streugut leer, fährt zum Nachladen/.test(await logTxt()))
+  await rolle('Justin Kollecker · Köpenick'); await wait(1500)
+  console.log('  Ansage EL: ' + await last())
+  await say('ja', 600)
+  check('Streuplatz besetzt', /Streuplatz besetzt für K-01/.test(await logTxt()))
+  await rolle('· K-01 ·'); await wait(1500)
+  await say('nachgeladen', 600)
+  check('Nachgeladen', /K-01\): nachgeladen, weiter/.test(await logTxt()))
+  await say('hinweise aus', 300)
+  check('Stumm-Schalter aus', (await p.getAttribute('#snowStumm', 'aria-pressed')) === 'false')
+  await wait(800); console.log('  Ansage: ' + await last()); await say('ja', 600)
+  check('Nachricht quittiert', !(await p.$('.popveil.on')))
+
+  console.log('10 Erneute Reklamation nach Hinweis → Gespräch')
+  const fa = await p.evaluate(() => { const db = JSON.parse(localStorage.getItem('wd-demo:db-v2')); return db.tables.touren.find((x) => x.code === 'K-01').fahrer })
+  const obj = await p.evaluate(() => { const db = JSON.parse(localStorage.getItem('wd-demo:db-v2')); const t = db.tables.touren.find((x) => x.code === 'K-01'); return db.tables.objekte.filter((o) => o.tour === t.id).sort((a, b) => a.pos - b.pos)[3].id })
+  await db(`db.tables.objekt_hinweise=db.tables.objekt_hinweise||[];db.tables.objekt_hinweise.push({id:'hTest',data:{obj:a[1],adr:'x',tour:'K-01',text:'Eingang nicht gestreut',by:'x',at:Date.now()-86400000,status:'gesehen',gesehenVon:a[0],stumm:true}})`, [fa, obj])
+  await neu()
+  await rolle('Justin Kollecker · Köpenick'); await p.click('[data-act=rek]'); await wait(200)
+  await p.selectOption('#rTour', 'K-01'); await p.selectOption('#rObj', obj); await p.fill('#rText', 'Wieder nicht gestreut'); await p.click('[data-act=rekSend]'); await wait(300)
+  check('Gespräch im Verlauf', /Gespräch nötig: /.test(await logTxt()))
+  await anschalten(); await wait(1500)
+  const g = (await p.evaluate(() => window.__spoken)).filter((x) => /Gespräch/.test(x)).pop() || ''
+  console.log('  Ansage: ' + g)
+  check('Schneemann sagt Gespräch an', /Gespräch nötig/.test(g))
+  await rolle('Ilkay Yazici'); await wait(300)
+  check('Gebietsleitung sieht Gespräch', /Gespräch nötig/.test(await p.textContent('#main')))
+
+  console.log('11 Zentrale')
+  await rolle('Nicole Weber'); await p.click('text=Demo: Testmeldung auslösen').catch(() => {}); await wait(1500)
+  console.log('  Ansage: ' + await last())
+
+  await say('2', 600)
+  check('Zentrale hat geantwortet', /Zentrale zu Kein Zugang/.test(await logTxt()))
+  console.log('12 Werkstatt')
+  await rolle('Werkstatt Köpenick'); await p.click('text=Demo: Testmeldung auslösen'); await wait(1500)
+  console.log('  Ansage: ' + await last())
+  await say('komme sofort', 600)
+  check('Werkstatt antwortet', /Komme sofort/i.test(await logTxt()))
+  check('Kein Pop offen', !(await p.$('.popveil.on')))
+  console.log('13 Kontrollfahrer')
+  await rolle('Sandra Fuchs'); await p.click('text=Demo: Testmeldung auslösen'); await wait(1500)
+  console.log('  Ansage: ' + await last())
+  await say('ja', 500)
+  check('Kontrollfahrt bestätigt', /bestätigt Kontrollfahrt/.test(await logTxt()))
+  await say('wie viele punkte noch')
   console.log('7 Geschäftsführung')
   await rolle('Carla Brenner'); await anschalten()
   console.log('  Begrüßung: ' + await last())
