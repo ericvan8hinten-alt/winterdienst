@@ -578,21 +578,21 @@ function reactItems() {
     const g = myGeb(), sc = (t) => t && t.g === g
     S.vors.filter((v) => v.st === g && v.status === 'ja').forEach((v) => b.push(['rot', `${nm(v.antwort.by)} ${v.src === 'gl' ? 'empfiehlt' : 'stimmt zu'}: ${v.tours.join(', ')} · jetzt ausrufen`, 'top:', 'ausrufen:' + v.id]))
     S.vors.filter((v) => v.st === g && v.status === 'offen' && now() - v.at >= 10 * MIN).forEach((v) => b.push(['rot', `Keine Antwort der Gebietsleitung seit ${Math.floor((now() - v.at) / MIN)} Min · eigenmächtig ausrufen möglich`, 'top:', 'eigen:' + v.id]))
-    S.tours.filter((t) => sc(t) && noAnswer(t)).forEach((t) => b.push(['rot', `Keine Antwort von ${nm(t.fa)} auf ${t.id} · bitte anrufen`, 'tour:' + t.id, 'anrufen:' + t.fa]))
-    S.tours.filter((t) => sc(t) && t.kein && t.phase !== 'fertig').forEach((t) => b.push(['rot', `${t.id}: Fahrzeug gesperrt · Ersatz zuweisen`, 'tour:' + t.id]))
-    S.tours.filter((t) => sc(t) && t.ruf && t.ruf.antwort === 'nein' && t.phase === 'ruhe').forEach((t) => b.push(['rot', `${nm(t.fa)} nicht verfügbar für ${t.id} · neu besetzen`, 'tour:' + t.id]))
+    S.tours.filter((t) => sc(t) && noAnswer(t)).forEach((t) => b.push(['rot', `Keine Antwort von ${nm(t.fa)} auf ${t.id} · bitte anrufen`, 'tour:' + t.id, 'keineAntwort:' + t.id + '|' + t.fa]))
+    S.tours.filter((t) => sc(t) && t.kein && t.phase !== 'fertig').forEach((t) => b.push(['rot', `${t.id}: Fahrzeug gesperrt · Ersatz zuweisen`, 'tour:' + t.id, 'ersatz:' + t.id]))
+    S.tours.filter((t) => sc(t) && t.ruf && t.ruf.antwort === 'nein' && t.phase === 'ruhe').forEach((t) => b.push(['rot', `${nm(t.fa)} nicht verfügbar für ${t.id} · neu besetzen`, 'tour:' + t.id, 'neu:' + t.id]))
     S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe' && sc(T(c.tour))).forEach((c) => b.push(['rot', `Soforthilfe von ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour, 'anrufen:' + c.by]))
-    S.schaeden.filter((d) => FZ(d.fz) && FZ(d.fz).st === g && d.status === 'neu').forEach((d) => { const sla = (!d.fahrbereit || d.dring === 'sofort') ? 5 : 15, o = now() - d.at > sla * MIN; b.push([o ? 'rot' : 'info', o ? `${nm(d.team)} antwortet nicht seit ${Math.floor((now() - d.at) / MIN)} Min · ${FZ(d.fz).kz}, Tour ${d.tour}` : `Schaden gemeldet: ${FZ(d.fz).kz} · ${d.teil}${d.fahrbereit ? '' : ' · nicht fahrbereit'} · ${nm(d.team)} informiert`, 'tour:' + d.tour]) })
-    S.faelle.filter((c) => c.status === 'offen' && c.typ !== 'hilfe' && sc(T(c.tour)) && now() - c.at > 5 * MIN).forEach((c) => b.push(['rot', `Zentrale antwortet nicht seit ${Math.floor((now() - c.at) / MIN)} Min · ${(c.note || FTYP[c.typ]).split(':')[0]}, Tour ${c.tour}`, 'tour:' + c.tour]))
+    S.schaeden.filter((d) => FZ(d.fz) && FZ(d.fz).st === g && d.status === 'neu').forEach((d) => { const sla = (!d.fahrbereit || d.dring === 'sofort') ? 5 : 15, o = now() - d.at > sla * MIN; b.push([o ? 'rot' : 'info', o ? `${nm(d.team)} antwortet nicht seit ${Math.floor((now() - d.at) / MIN)} Min · ${FZ(d.fz).kz}, Tour ${d.tour}` : `Schaden gemeldet: ${FZ(d.fz).kz} · ${d.teil}${d.fahrbereit ? '' : ' · nicht fahrbereit'} · ${nm(d.team)} informiert`, 'tour:' + d.tour, o ? 'anrufen:' + d.team : '']) })
+    S.faelle.filter((c) => c.status === 'offen' && c.typ !== 'hilfe' && sc(T(c.tour)) && now() - c.at > 5 * MIN).forEach((c) => b.push(['rot', `Zentrale antwortet nicht seit ${Math.floor((now() - c.at) / MIN)} Min · ${(c.note || FTYP[c.typ]).split(':')[0]}, Tour ${c.tour}`, 'tour:' + c.tour, 'anrufen:' + EZID()]))
     S.tours.filter((t) => sc(t) && t.nachOk && t.nachOk.ok === false && now() - t.endAt < 120 * MIN).forEach((t) => b.push(['info', `${t.id}: nicht getankt oder beladen · ${t.nachOk.grund}`, 'tour:' + t.id]))
     S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.gl) && k.sts[0] === g).forEach((k) => b.push(['info', `Neuer Befund von ${nm(k.kf)}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id, 'glBefund:' + k.id]))
   }
   if (S.role === 'el') {
     S.vors.filter((v) => v.status === 'offen').forEach((v) => b.push(['rot', `Entscheidung nötig: ${gn(v.st)} fragt Einsatz an (${v.tours.join(', ')})`, 'frei:' + v.id, 'frei:' + v.id]))
-    S.rek.filter((r) => r.status === 'entscheidung').forEach((r) => b.push(['rot', 'Reklamation ohne passenden Fahrer · entscheiden', 'rekAssign:' + r.id]))
+    S.rek.filter((r) => r.status === 'entscheidung').forEach((r) => b.push(['rot', 'Reklamation ohne passenden Fahrer · entscheiden', 'rekAssign:' + r.id, 'rekFa:' + r.id]))
     S.vors.filter((v) => v.status === 'eigen' && now() - v.eigenAt < 60 * MIN).forEach((v) => b.push(['info', `${gn(v.st)}: eigenmächtig ausgerufen von ${first(v.by)}`, 'stView:' + v.st]))
     S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.el)).forEach((k) => b.push(['info', `Befund ${gn(k.sts[0])}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id, 'elBefund:' + k.id]))
-    S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe').forEach((c) => b.push(['info', `Soforthilfe ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour]))
+    S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe').forEach((c) => b.push(['info', `Soforthilfe ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour, 'anrufen:' + c.by]))
   }
   if (S.role === 'gl') S.okon.filter((k) => k.status === 'offen' && T(k.tour) && T(k.tour).g === myGeb()).forEach((k) => b.push(['info', `Nacharbeit läuft: ${k.tour} zurück zu ${okObj(k).adr}`, 'tour:' + k.tour]))
   if (S.role === 'kf') {
@@ -1086,7 +1086,7 @@ function sprachLage() {
     befunde: Object.fromEntries(S.kf.filter((k) => k.befund).map((k) => [k.id, { g: k.sts[0], emp: k.befund.emp.filter((id) => T(id) && (S.role !== 'gl' || (canRuf(T(id)) && !rufBlocked(T(id))))) }])),
     ein: Object.fromEntries(gs.map((x) => [x, S.ein[x] ? S.ein[x].stufe : null])),
     wetter: Object.fromEntries(gs.map((x) => [x, WXD[x] ? { temp: WXD[x].temp, cond: COND[WXD[x].cond] || WXD[x].cond, warn: alertsOf([x]).map((a) => a.headline_de) } : null])),
-    vors: S.vors.map((v) => ({ id: v.id, g: v.st, status: v.status, tours: v.tours })),
+    vors: S.vors.map((v) => ({ id: v.id, g: v.st, status: v.status, tours: v.tours, cfg: v.cfg ? cfgTxt(v.cfg) : '' })),
     note: (sts) => evalE(liveE(), sts).note,
     nm, tel: (id) => (P[id] && P[id].tel) || '',
     meldungen: reactItems().map(([c, t, a, v]) => { const [act, arg] = a.split(':'); return { dringend: c !== 'info', text: t, act, arg: arg || '', voice: v || '' } }),
@@ -1136,7 +1136,15 @@ async function neuLaden() { await ladeAlles(); build(); render() }
   if (ME.rolle === 'admin') { if (U.role) S.role = U.role; Object.assign(S, Object.fromEntries(Object.entries(U.sel || {}).filter(([, v]) => v && P[v]))) }
   $('#loginRoot').innerHTML = ''
   $('#appRoot').hidden = false
-  live(onRemote, (s) => connTxt(s === 'SUBSCRIBED' ? 'on' : s === 'CLOSED' || s === 'CHANNEL_ERROR' || s === 'TIMED_OUT' ? 'off' : ''))
+  // Nach einer Unterbrechung der Live-Verbindung (Netz weg oder Realtime unter Last getrennt)
+  // fehlen die Änderungen aus der Zwischenzeit: einmal komplett neu laden.
+  let liveWeg = false
+  live(onRemote, (s) => {
+    const weg = s === 'CLOSED' || s === 'CHANNEL_ERROR' || s === 'TIMED_OUT'
+    if (weg) liveWeg = true
+    else if (s === 'SUBSCRIBED' && liveWeg) { liveWeg = false; neuLaden().catch(() => {}) }
+    connTxt(s === 'SUBSCRIBED' ? 'on' : weg ? 'off' : '')
+  })
   window.addEventListener('online', () => { connTxt(); neuLaden() })
   window.addEventListener('offline', () => connTxt('off'))
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { flush(); neuLaden() } })
