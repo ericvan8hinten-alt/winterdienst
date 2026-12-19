@@ -1,7 +1,7 @@
 // Winterdienst Einsatz-App (Beta)
 // Ablauf und Oberfläche aus dem Prototyp vom 10.12.2026, jetzt mit gemeinsamer
 // Datenbank (Supabase), Anmeldung per Telefon und Fotos im Dateispeicher.
-import { anmelden, abmelden, fsrc, bilderLaden, hochladen, fotoVerkleinern, gps, sb } from '../lib/sb.js'
+import { anmelden, abmelden, fsrc, bilderLaden, hochladen, fotoVerkleinern, gps, sb, KEYPFX } from '../lib/sb.js'
 import { D, ladeAlles, live, diffSync, insert, upsert, hooks, flush, queueSize } from './daten.js'
 
 const MIN = 6e4
@@ -25,7 +25,7 @@ const CFG0 = { streumittel: ['Salz', 'Splitt', 'Granulat', 'Keins'], belag: ['Tr
 let CFG = CFG0, GEB = {}, STO = {}, P = {}, ELOF = {}, KFOF = {}, WSOF = {}, KOBJ = {}, KK = {}, BELAG = CFG0.belag, HGR = CFG0.hindernis
 let ME = null // angemeldete Person
 let S = null // Arbeitsstand für die Oberfläche
-const UIKEY = 'wd-ui-v1'
+const UIKEY = KEYPFX + 'wd-ui-v1'
 let U = { confirm: 'slide', elTab: 'lage', lastNw: null, role: null, sel: {} }
 try { U = { ...U, ...JSON.parse(localStorage.getItem(UIKEY) || '{}') } } catch (e) {}
 const saveU = () => { try { localStorage.setItem(UIKEY, JSON.stringify(U)) } catch (e) {} }

@@ -1,6 +1,6 @@
 // Datenhaltung der Einsatz-App: lädt alles aus Supabase, hält es live aktuell
 // und schreibt nur geänderte Felder zurück (patch_doc).
-import { sb } from '../lib/sb.js'
+import { sb, KEYPFX } from '../lib/sb.js'
 
 export const MASTER = ['standorte', 'rollen', 'personen', 'kunden', 'fahrzeuge', 'touren', 'objekte', 'kontrollpunkte', 'einstellungen']
 export const DOCS = ['einsatz_touren', 'kontrollfahrten', 'vorschlaege', 'faelle', 'schaeden', 'reklamationen', 'schluessel', 'einschaetzungen', 'bereitschaft', 'nachrichten', 'fahrzeug_status', 'einsatz_status']
@@ -89,7 +89,7 @@ const clean = (o) => {
 }
 
 // Warteschlange: geht nichts verloren, wenn das Netz kurz weg ist
-const QKEY = 'wd-queue-v1'
+const QKEY = KEYPFX + 'wd-queue-v1'
 let Q = []
 try {
   Q = JSON.parse(localStorage.getItem(QKEY) || '[]')

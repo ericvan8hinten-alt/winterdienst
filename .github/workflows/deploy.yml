@@ -23,6 +23,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Demo ohne Anmeldung unter /winterdienst/demo/ (Daten nur im Browser, keine Datenbank)
+      - run: npx vite build --outDir dist/demo --emptyOutDir
+        env:
+          VITE_DEMO: '1'
+          VITE_BASE: /winterdienst/demo/
       - name: Auf den Branch gh-pages veröffentlichen
         run: |
           cp dist/index.html dist/404.html

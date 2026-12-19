@@ -35,6 +35,18 @@ npm run dev
 
 `.env.local` mit `VITE_SUPABASE_URL` und `VITE_SUPABASE_ANON_KEY` der lokalen Instanz anlegen.
 
+## Demo ohne Anmeldung
+
+Zum Durchspielen gibt es einen zweiten Build ohne Login und ohne Datenbank:
+
+- Einsatz-App: `https://<github-name>.github.io/winterdienst/demo/`
+- Backoffice: `https://<github-name>.github.io/winterdienst/demo/backoffice.html`
+
+Man ist dort als „Demo Admin“ angemeldet und kann im Menü jede Rolle annehmen. Die Daten kommen aus
+`public/beispieldaten.json` und liegen nur im Browser des Geräts (localStorage). App und Backoffice teilen
+sie, Änderungen erscheinen im anderen Tab sofort. „Zurücksetzen“ in der orangen Leiste lädt die Beispieldaten neu.
+Lokal: `VITE_DEMO=1 npm run dev`. Der normale Build enthält den Demo-Code nicht.
+
 ## Veröffentlichung
 
 Jeder Push auf `main` baut die App und legt sie auf den Branch `gh-pages`.
