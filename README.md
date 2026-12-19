@@ -51,18 +51,27 @@ Lokal: `VITE_DEMO=1 npm run dev`. Der normale Build enthält den Demo-Code nicht
 ## Assistent Schneemann (Sprachbedienung)
 
 Für Einsatzleiter am Standort, Gebietsleitung und Geschäftsführung gibt es oben unter dem Namen den Knopf
-„Assistent Schneemann aktivieren“. Danach liest die App neue Meldungen vor („Achtung, neue Interaktion. Flocke meldet sich …“),
-schlägt den nächsten Schritt vor und nimmt die Antwort per Sprache an: Ja, Nein, Später, Wiederholen.
-Fragen gehen jederzeit, zum Beispiel „Wie viele Touren sind draußen?“, „Welche Touren sind draußen?“,
-„Wer hat nicht geantwortet?“, „Wie läuft Tour S 2?“, „Was liegt an?“, „Wie ist der Befund?“, „Wetter?“, „Reklamationen?“.
-„Schneemann aus“ beendet ihn.
+„Assistent Schneemann aktivieren“. Bei einer neuen Meldung kommen ein Ton und „Neue Interaktion“, dann die Meldung
+und ein Vorschlag. Antworten: Ja, Nein, Später, Abbrechen, Nochmal. Man kann schon während der Ansage antworten
+(Knöpfe in der Leiste). Das Sprechtempo lässt sich in der Leiste einstellen (Normal, Schnell, Sehr schnell).
 
-- Er liest dieselben Meldungen wie die roten und blauen Hinweise oben auf dem Bildschirm und führt Entscheidungen
-  über dieselben Knöpfe und Formulare aus (Zustimmen, Nein mit Grund, Ausrufen, Einsatz vorbereiten, Empfehlung senden).
-  Das Protokoll sieht genauso aus wie bei Bedienung per Finger.
+- **Gleiche Schritte wie am Bildschirm.** Schneemann öffnet dasselbe Formular und füllt es sichtbar aus.
+  Beim Einsatzruf fragt er alles ab wie das Formular „Touren rufen“: Touren, Stufe, Startzeit (oder Zeitraum
+  für Bereitschaft), Tätigkeit, Start am Standort oder Objekt, Tanken und Beladen danach, Hinweis an die Fahrer.
+  Er fragt nur, was noch nicht gesagt wurde: „sofort, nur streuen, danach tanken“ füllt drei Schritte auf einmal,
+  „Rest wie vorgeschlagen“ springt zur Zusammenfassung. Gesendet wird erst nach dem Ja auf die Zusammenfassung.
+- **Meldungen mit Sprachschritt:** Anfrage zustimmen oder Nein mit Grund, zugestimmten Einsatz ausrufen oder
+  vorher ändern, eigenmächtig ausrufen, Befund lesen und Einsatz vorbereiten oder empfehlen, Fahrer ohne Antwort
+  anrufen oder anderen Fahrer rufen, Ersatzfahrzeug zuweisen, Reklamation einem Fahrer zuweisen, Fahrer,
+  Werkstatt oder Zentrale anrufen. Andere dringende Meldungen öffnet er auf dem Bildschirm.
+- **Befehle:** „Einsatz vorbereiten“ (auch mit Touren und Werten), „Kontrollfahrt anfragen“,
+  „Einschätzung beobachten“, „Einsatz empfehlen für Spandau“, „Öffne Tour S 2“.
+- **Fragen:** „Wie viele Touren sind draußen?“, „… in Tempelhof?“, „Welche Touren sind draußen?“,
+  „Wer hat nicht geantwortet?“, „Wie läuft Tour S 2?“, „Was liegt an?“, Befund, Wetter, Reklamationen.
+  Fragen gehen auch mitten in einem Ablauf, die offene Frage bleibt stehen.
 - Die Geschäftsführung bekommt nur Auskunft, er ändert für sie nichts.
 - Headset: per Bluetooth mit dem Handy verbinden, der Browser nimmt das Mikrofon, das das Handy gewählt hat.
-- Spracherkennung braucht Chrome, Edge oder Safari. In anderen Browsern liest er vor, Fragen werden eingetippt.
+- Spracherkennung braucht Chrome, Edge oder Safari. In anderen Browsern liest er vor, Antworten werden getippt.
 - Der Bildschirm bleibt an, solange er aktiv ist. Mit gesperrtem Handy hört kein Browser zu.
 - Im Demo-Modus erzeugt „Demo: Testmeldung auslösen“ eine typische Meldung für die gewählte Rolle.
 
@@ -88,6 +97,10 @@ Code: `src/einsatz/schneemann.js`. Die Anbindung an die App steht in `src/einsat
   andere öffnen kann. Admin und Einsatzleiter können Codes ändern.
 - Gebietsleitung: Sinn der Reklamationserfassung klären (vorerst unverändert).
 - Geschäftsführung: bewusstes Eingreifen als eigene Funktion, falls gewünscht.
+
+## Lasttest
+
+Ergebnisse und Anleitung: `lasttest/README.md`.
 
 ## Veröffentlichung
 

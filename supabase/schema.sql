@@ -392,8 +392,8 @@ begin
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists lesen on %I', t);
     execute format('drop policy if exists schreiben on %I', t);
-    execute format('create policy lesen on %I for select to authenticated using (ist_mitarbeiter())', t);
-    execute format('create policy schreiben on %I for all to authenticated using (hat_recht(''stammdaten'')) with check (hat_recht(''stammdaten''))', t);
+    execute format('create policy lesen on %I for select to authenticated using ((select ist_mitarbeiter()))', t);
+    execute format('create policy schreiben on %I for all to authenticated using ((select hat_recht(''stammdaten''))) with check ((select hat_recht(''stammdaten'')))', t);
   end loop;
   -- Benutzer und Rollen: ändern nur mit Recht "benutzer"
   foreach t in array array['personen','rollen']
@@ -401,8 +401,8 @@ begin
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists lesen on %I', t);
     execute format('drop policy if exists schreiben on %I', t);
-    execute format('create policy lesen on %I for select to authenticated using (ist_mitarbeiter())', t);
-    execute format('create policy schreiben on %I for all to authenticated using (hat_recht(''benutzer'')) with check (hat_recht(''benutzer''))', t);
+    execute format('create policy lesen on %I for select to authenticated using ((select ist_mitarbeiter()))', t);
+    execute format('create policy schreiben on %I for all to authenticated using ((select hat_recht(''benutzer''))) with check ((select hat_recht(''benutzer'')))', t);
   end loop;
   -- Laufender Einsatz: lesen alle Mitarbeiter, ändern nur über patch_doc
   foreach t in array array['einsatz_touren','kontrollfahrten','vorschlaege','faelle','schaeden',
@@ -412,29 +412,29 @@ begin
   loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists lesen on %I', t);
-    execute format('create policy lesen on %I for select to authenticated using (ist_mitarbeiter())', t);
+    execute format('create policy lesen on %I for select to authenticated using ((select ist_mitarbeiter()))', t);
   end loop;
 end $$;
 
 -- Einstellungen: Wetterwarnung und Zielwerte darf auch die Gebietsleitung setzen
 drop policy if exists leitung on einstellungen;
 create policy leitung on einstellungen for all to authenticated
-  using (key in ('wetterwarnung','ziele') and hat_recht('ziele'))
-  with check (key in ('wetterwarnung','ziele') and hat_recht('ziele'));
+  using (key in ('wetterwarnung','ziele') and (select hat_recht('ziele')))
+  with check (key in ('wetterwarnung','ziele') and (select hat_recht('ziele')));
 
 -- Protokoll: lesen alle Mitarbeiter, anhängen alle Mitarbeiter, nie ändern
 alter table protokoll enable row level security;
 drop policy if exists lesen on protokoll;
 drop policy if exists anhaengen on protokoll;
-create policy lesen on protokoll for select to authenticated using (ist_mitarbeiter());
-create policy anhaengen on protokoll for insert to authenticated with check (ist_mitarbeiter() and auth_user_id = auth.uid());
+create policy lesen on protokoll for select to authenticated using ((select ist_mitarbeiter()));
+create policy anhaengen on protokoll for insert to authenticated with check ((select ist_mitarbeiter()) and auth_user_id = (select auth.uid()));
 
 -- Nachweise: lesen alle Mitarbeiter, anhängen alle Mitarbeiter, nie ändern
 alter table nachweise enable row level security;
 drop policy if exists lesen on nachweise;
 drop policy if exists anhaengen on nachweise;
-create policy lesen on nachweise for select to authenticated using (ist_mitarbeiter());
-create policy anhaengen on nachweise for insert to authenticated with check (ist_mitarbeiter() and auth_user_id = auth.uid());
+create policy lesen on nachweise for select to authenticated using ((select ist_mitarbeiter()));
+create policy anhaengen on nachweise for insert to authenticated with check ((select ist_mitarbeiter()) and auth_user_id = (select auth.uid()));
 
 grant execute on function patch_doc(text, text, jsonb, text[]) to authenticated;
 grant execute on function anmeldung_abschliessen() to authenticated;
@@ -452,9 +452,9 @@ on conflict (id) do nothing;
 drop policy if exists "fotos lesen" on storage.objects;
 drop policy if exists "fotos hochladen" on storage.objects;
 create policy "fotos lesen" on storage.objects for select to authenticated
-  using (bucket_id = 'fotos' and public.ist_mitarbeiter());
+  using (bucket_id = 'fotos' and (select public.ist_mitarbeiter()));
 create policy "fotos hochladen" on storage.objects for insert to authenticated
-  with check (bucket_id = 'fotos' and public.ist_mitarbeiter());
+  with check (bucket_id = 'fotos' and (select public.ist_mitarbeiter()));
 
 -- ---------------------------------------------------------------------
 -- 9. Live-Aktualisierung für alle Geräte

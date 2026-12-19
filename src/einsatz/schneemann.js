@@ -1,7 +1,8 @@
-// Assistent Schneemann: Sprachbedienung für Leitungsrollen (Einsatzleiter, Standortleitung,
-// Gebietsleitung, CEO). Er liest dieselben Meldungen und Zahlen wie der Bildschirm und löst
-// dieselben Aktionen aus wie die Knöpfe. Er hat keine eigene Logik für Entscheidungen:
-// Was er ausführt, öffnet und bestätigt er über die bestehenden Bildschirm-Schritte.
+// Assistent Schneemann: Sprachbedienung für Leitungsrollen (Einsatzleiter am Standort,
+// Gebietsleitung, Geschäftsführung). Er liest dieselben Meldungen und Zahlen wie der Bildschirm
+// und arbeitet über dieselben Knöpfe und Formulare: Er öffnet das Formular, das man auch per
+// Finger öffnen würde, füllt es per Sprache aus (sichtbar auf dem Bildschirm), liest die
+// Zusammenfassung vor und sendet erst nach dem Ja.
 //
 // Browser-Technik: Sprachausgabe über speechSynthesis, Spracherkennung über SpeechRecognition
 // (Chrome, Edge, Safari, Android). Das Headset wird genutzt, wenn das Handy es als Mikrofon
@@ -9,23 +10,30 @@
 // der Assistent den Bildschirm wach, solange er aktiv ist.
 import './schneemann.css'
 
-const ROLLEN = ['gl', 'el', 'ceo'] // Einsatzleiter am Standort (Standortleitung), Gebietsleitung, CEO (Geschäftsführung)
-const NUR_LESEN = ['ceo']
-const ANSAGE = 'Achtung, neue Interaktion. Flocke meldet sich.'
-const ANTWORT_MS = 25000
+const ROLLEN = ['gl', 'el', 'ceo'] // Einsatzleiter am Standort (Standortleitung), Gebietsleitung, Geschäftsführung
+const ANSAGE = 'Neue Interaktion.'
+const ANTWORT_MS = 30000
+const TEMPI = [['1.1', 'Normal'], ['1.3', 'Schnell'], ['1.55', 'Sehr schnell']]
+const TKEY = 'wd-schneemann-tempo'
 
 let api = null
 let on = false
 let rec = null, hoert = false, spricht = false, wakeLock = null
-let frage = null // offene Frage: { key, text, ja, nein, spaeter, grund }
+let frage = null // offene Frage: { parse, resolve, key, hilfe, tasten, timer }
+let laeuft = false // ein Ablauf (Meldung oder Befehl) ist gerade dran
 let gesehen = new Set()
 let schlange = []
 let letzteAnsage = ''
-let frageTimer = null
+let neuSeitStart = false
+let tempo = 1.3
+try { tempo = +localStorage.getItem(TKEY) || 1.3 } catch (e) {}
 let ui = {}
 
 const SR = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : null
 const kannSprechen = typeof window !== 'undefined' && 'speechSynthesis' in window
+const $s = (sel) => document.querySelector(sel)
+const sheetOffen = () => !!$s('#sheet.on')
+const warte = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // ---------- Text für die Sprachausgabe ----------
 const tourSprech = (id) => String(id).replace(/^([A-Za-zÄÖÜ]+)-?0*(\d+)$/, '$1 $2')
@@ -48,7 +56,7 @@ const plural = (n, ein, mehr) => `${n === 1 ? 'eine' : n} ${n === 1 ? ein : mehr
 // "ist eine Tour" / "sind 3 Touren" / "ist keine Tour"
 const anz = (n, w) => (n === 0 ? `ist keine ${w}` : n === 1 ? `ist eine ${w}` : `sind ${n} ${w}en`)
 const liste = (a) => (a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' und ' + a[a.length - 1])
-const norm = (s) => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+const norm = (s) => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9: ]/g, ' ').replace(/\s+/g, ' ').trim()
 
 // ---------- Sprachausgabe ----------
 let stimme = null
@@ -71,7 +79,7 @@ function sagen(text, { merken = true } = {}) {
     const u = new SpeechSynthesisUtterance(t)
     u.lang = 'de-DE'
     if (stimme) u.voice = stimme
-    u.rate = 1.05
+    u.rate = tempo
     let fertig = false
     const ende = () => {
       if (fertig) return
@@ -83,11 +91,15 @@ function sagen(text, { merken = true } = {}) {
       ok()
     }
     // manche Browser melden das Ende nicht zuverlässig
-    const notbremse = setTimeout(ende, 2500 + t.length * 90)
+    const notbremse = setTimeout(ende, 2000 + (t.length * 85) / tempo)
     u.onend = ende
     u.onerror = ende
     speechSynthesis.speak(u)
   })
+}
+// Sprechen abbrechen, z. B. wenn man auf dem Bildschirm schon geantwortet hat
+function schweigen() {
+  if (kannSprechen && spricht) speechSynthesis.cancel()
 }
 
 // kurzer Ton vor einer neuen Meldung
@@ -100,12 +112,12 @@ function ping() {
     ;[880, 1320].forEach((f, i) => {
       const o = c.createOscillator(), g = c.createGain()
       o.frequency.value = f
-      g.gain.setValueAtTime(0.0001, t + i * 0.16)
-      g.gain.exponentialRampToValueAtTime(0.25, t + i * 0.16 + 0.02)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.16 + 0.15)
+      g.gain.setValueAtTime(0.0001, t + i * 0.12)
+      g.gain.exponentialRampToValueAtTime(0.25, t + i * 0.12 + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.12 + 0.11)
       o.connect(g).connect(c.destination)
-      o.start(t + i * 0.16)
-      o.stop(t + i * 0.16 + 0.16)
+      o.start(t + i * 0.12)
+      o.stop(t + i * 0.12 + 0.12)
     })
   } catch (e) {}
 }
@@ -132,11 +144,11 @@ function hoerenStart() {
       rec.onend = () => {
         hoert = false
         status()
-        if (on && !spricht) setTimeout(hoerenStart, 300)
+        if (on && !spricht) setTimeout(hoerenStart, 250)
       }
       rec.onerror = (e) => {
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          ui.hinweis.textContent = 'Das Mikrofon ist nicht freigegeben. In den Browser-Einstellungen das Mikrofon für diese Seite erlauben. Bis dahin Fragen unten eintippen.'
+          ui.hinweis.textContent = 'Das Mikrofon ist nicht freigegeben. In den Browser-Einstellungen das Mikrofon für diese Seite erlauben. Bis dahin unten tippen.'
           rec = null
         }
       }
@@ -155,11 +167,39 @@ function hoerenStopp() {
   hoert = false
 }
 
-// ---------- Verstehen ----------
-const JA = /^(ja|jo|jap|jawohl|jep|ok|okay|klar|genau|richtig|passt|gerne|los)\b|^(bestatig|mach|zustimm|einverstanden|ausrufen|senden|anrufen)/
-const NEIN = /^(nein|nee|ne|no|nicht|halt|stopp?)\b|^(lieber nicht|ablehn|abbrech)/
-const SPAETER = /^(spater|zuruck|weiter|uberspring|nachste|gleich)/
+// ---------- Fragen stellen und Antworten verstehen ----------
+const JA = /^(ja|jo|jap|jawohl|jep|ok|okay|klar|genau|richtig|passt|gerne|los|gut|stimmt)\b|^(bestatig|mach|zustimm|einverstanden|ausrufen|senden|anrufen|schick)/
+const NEIN = /^(nein|nee|ne|no|nicht|halt|stopp?)\b|^(lieber nicht|ablehn)/
+const SPAETER = /^(spater|zuruckstell|uberspring|nachste|gleich)/
 const NOCHMAL = /(wiederhol|nochmal|noch mal|was hast du gesagt|wie bitte)/
+const ABBRUCH = /^(abbrech|abbruch|vergiss es|lass es)/
+const jaNein = (t) => (JA.test(t) ? { ja: true } : NEIN.test(t) ? { nein: true } : SPAETER.test(t) ? { spaeter: true } : null)
+
+// Stellt eine Frage und wartet auf eine passende Antwort (per Sprache, Tippen oder Knopf).
+// parse(t, roh) gibt ein Ergebnis zurück oder null, wenn die Antwort nicht passt.
+function ask(text, { parse = jaNein, key = null, hilfe = 'Ja oder nein?', tasten = true } = {}) {
+  return new Promise((resolve) => {
+    if (!on) return resolve({ abbruch: true })
+    // Die Frage gilt sofort, so kann man schon während der Ansage antworten
+    frage = { parse, resolve, key, hilfe, tasten, timer: null }
+    status()
+    sagen(text).then(() => {
+      if (frage && frage.resolve === resolve) {
+        clearTimeout(frage.timer)
+        frage.timer = setTimeout(() => antwort({ timeout: true }), ANTWORT_MS)
+      }
+    })
+  })
+}
+function antwort(r) {
+  const f = frage
+  if (!f) return
+  clearTimeout(f.timer)
+  frage = null
+  status()
+  schweigen()
+  f.resolve(r)
+}
 
 function verstehen(roh) {
   let t = norm(roh)
@@ -168,34 +208,36 @@ function verstehen(roh) {
   const angesprochen = /\b(schneemann|schnee mann)\b/.test(t)
   t = t.replace(/\b(hey|hallo|ok)?\s*(schneemann|schnee mann)\b/g, '').trim()
 
-  if (/\b(schneemann|assistent)?\s*(aus|beenden|deaktivier|ausschalten)\b/.test(t) && (angesprochen || /assistent/.test(t))) return aus(true)
-  if (NOCHMAL.test(t)) return sagen(letzteAnsage || 'Ich habe noch nichts gesagt.', { merken: false })
+  if (/^(aus|beenden|deaktivier|ausschalten)\b/.test(t) && angesprochen) return aus(true)
+  if (/^assistent (aus|beenden)/.test(t)) return aus(true)
+  if (NOCHMAL.test(t)) { schweigen(); return sagen(letzteAnsage || 'Ich habe noch nichts gesagt.', { merken: false }) }
   if (/^(hilfe|was kannst du)/.test(t)) return hilfe()
 
   if (frage) {
-    if (frage.grund) {
-      const g = frage.grund.find(([re]) => re.test(t))
-      if (g) return antworten((f) => f.grundWahl(g[1]))
-      if (NEIN.test(t) || SPAETER.test(t)) return antworten((f) => f.abbruch())
-      return sagen('Welcher Grund? ' + frage.grundText)
-    }
-    if (JA.test(t) && frage.ja) return antworten(frage.ja)
-    if (NEIN.test(t)) return antworten(frage.nein || (() => sagen('Gut, nichts geändert. Es bleibt auf dem Bildschirm.')))
-    if (SPAETER.test(t)) return antworten(() => sagen('Zurückgestellt. Frag mich nach offenen Meldungen, dann komme ich darauf zurück.'))
+    if (ABBRUCH.test(t)) return antwort({ abbruch: true })
+    const r = frage.parse(t, roh)
+    if (r) return antwort(r)
+    // Zwischenfrage beantworten, die offene Frage bleibt stehen
+    const a = fragen(t)
+    if (a) return sagen(a, { merken: false })
+    schweigen()
+    return sagen('Nicht verstanden. ' + frage.hilfe, { merken: false })
   }
+  const b = befehl(t, roh)
+  if (b) return starte(b)
   const a = fragen(t)
   if (a) return sagen(a)
-  if (angesprochen || frage) return sagen(frage ? 'Bitte mit Ja, Nein oder Später antworten.' : 'Das habe ich nicht verstanden. Frag zum Beispiel: Wie viele Touren sind draußen?')
+  if (angesprochen) return sagen('Nicht verstanden. Frag zum Beispiel: Wie viele Touren sind draußen?')
   // sonst: Gespräch im Hintergrund, nicht reagieren
 }
 
-async function antworten(fn) {
-  const f = frage
-  frageSchliessen()
-  try { await fn(f) } catch (e) { console.error(e); await sagen('Das hat nicht geklappt. Bitte am Bildschirm prüfen.') }
+// Abläufe laufen nacheinander, nie zwei gleichzeitig
+async function starte(fn) {
+  if (laeuft) return sagen('Moment, erst die laufende Sache.', { merken: false })
+  laeuft = true
+  try { await fn() } catch (e) { console.error(e); await sagen('Das hat nicht geklappt. Bitte am Bildschirm prüfen.') } finally { laeuft = false }
   weiter()
 }
-
 // ---------- Fragen beantworten ----------
 function scope(t, L) {
   const st = L.standorte.find((s) => norm(s.n).split(' ').some((w) => w.length > 3 && t.includes(w)))
@@ -304,7 +346,266 @@ function kurzLage(L) {
   return dr === 0 ? `Keine der ${ts.length} Touren ist draußen.` : `${dr === 1 ? 'Eine' : dr} von ${ts.length} Touren ${dr === 1 ? 'ist' : 'sind'} draußen.`
 }
 function hilfe() {
-  return sagen(`Ich lese dir neue Meldungen vor und frage, was zu tun ist. Antworte mit Ja, Nein oder Später.${api.lage().nurLesen ? ' Als CEO lese ich nur vor und ändere nichts.' : ''} Du kannst mich fragen: Wie viele Touren sind draußen? Welche Touren sind draußen? Wer hat nicht geantwortet? Wie läuft Tour S 2? Was liegt an? Wie ist das Wetter? Gibt es Reklamationen? Wie ist der Befund? Zum Beenden: Schneemann aus.`)
+  const L = api.lage()
+  return sagen(`Ich sage neue Meldungen an und frage, was zu tun ist. Antwort: Ja, Nein, Später, oder Abbrechen.${L.nurLesen ? ' Für die Geschäftsführung gebe ich nur Auskunft.' : ''} Fragen: Wie viele Touren sind draußen? Wer hat nicht geantwortet? Wie läuft Tour S 2? Was liegt an? Befund, Wetter, Reklamationen.${L.role === 'gl' ? ' Befehle: Einsatz vorbereiten, Kontrollfahrt anfragen, Einschätzung beobachten, Öffne Tour S 2.' : L.role === 'el' ? ' Befehle: Kontrollfahrt anfragen, Einsatz empfehlen für Spandau, Öffne Tour S 2.' : ''} Beenden: Schneemann aus.`)
+}
+
+// ---------- Werte aus gesprochenem Text ----------
+const ZAHLW = { null: 0, ein: 1, eins: 1, eine: 1, zwei: 2, drei: 3, vier: 4, funf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwolf: 12, dreizehn: 13, vierzehn: 14, funfzehn: 15, sechzehn: 16, siebzehn: 17, achtzehn: 18, neunzehn: 19, zwanzig: 20, dreissig: 30, vierzig: 40, funfzig: 50 }
+function zahlen(t) {
+  return t
+    .replace(/\b(ein|zwei|drei|vier|funf|sechs|sieben|acht|neun)und(zwanzig|dreissig|vierzig|funfzig)\b/g, (m, a, b) => String(ZAHLW[a] + ZAHLW[b]))
+    .replace(/\b(null|eins|ein|zwei|drei|vier|funf|sechs|sieben|acht|neun|zehn|elf|zwolf|dreizehn|vierzehn|funfzehn|sechzehn|siebzehn|achtzehn|neunzehn|zwanzig|dreissig|vierzig|funfzig)\b/g, (m) => String(ZAHLW[m]))
+    .replace(/\bviertel\b/g, '15').replace(/\bdreiviertel\b/g, '45')
+}
+const hhmm = (h, m) => (h >= 0 && h < 24 && m >= 0 && m < 60 ? String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') : null)
+// "um 5 uhr 30", "5:30", "halb 6", "in 20 minuten" → "05:30"
+function zeitAus(t) {
+  t = zahlen(t)
+  let m = t.match(/\bin (\d{1,3}) minuten?\b/)
+  if (m) { const d = new Date(Date.now() + +m[1] * 6e4); return hhmm(d.getHours(), d.getMinutes()) }
+  m = t.match(/\bhalb (\d{1,2})\b/)
+  if (m) return hhmm((+m[1] + 23) % 24, 30)
+  m = t.match(/\b(\d{1,2}):(\d{2})\b/) || t.match(/\b(\d{1,2}) uhr(?: (\d{1,2}))?\b/) || t.match(/\bum (\d{1,2})(?: (\d{1,2}))?\b/)
+  if (m) return hhmm(+m[1], +(m[2] || 0))
+  return null
+}
+// Erkennt alle Einsatz-Einstellungen in einem Satz, z. B. "sofort, nur streuen, danach tanken"
+function rufWerte(t) {
+  const w = {}
+  if (/vorwarn/.test(t)) w.stufe = 'vorwarnung'
+  else if (/bereitschaft|bereithalten/.test(t)) w.stufe = 'bereitschaft'
+  else if (/verbindlich|einsatzruf/.test(t)) w.stufe = 'einsatz'
+  if (/\b(sofort|jetzt gleich|gleich los)\b/.test(t)) w.zeit = 'sofort'
+  else {
+    const v = zahlen(t).match(/\bvon (\d{1,2})(?::| uhr ?)?(\d{2})? bis (\d{1,2})(?::| uhr ?)?(\d{2})?/)
+    if (v) { w.von = hhmm(+v[1], +(v[2] || 0)); w.bis = hhmm(+v[3], +(v[4] || 0)) }
+    else { const z = zeitAus(t); if (z) w.zeit = z }
+  }
+  if (/fegen und streuen|streuen und fegen|beides/.test(t) && !/tank|belad/.test(t)) w.taet = 'beides'
+  else if (/fegen/.test(t) && !/streuen/.test(t)) w.taet = 'fegen'
+  else if (/streuen/.test(t) && !/fegen/.test(t)) w.taet = 'streuen'
+  if (/standort|betriebshof|hof\b|depot/.test(t)) w.start = 'hub'
+  else if (/objekt|direkt/.test(t)) w.start = 'objekt'
+  const n = t.match(/\b(danach|nachher|anschliessend|nach dem einsatz)\b(.*)$/)
+  const nt = n ? n[2] : /tank|belad/.test(t) ? t : ''
+  if (nt) {
+    if (/nichts|gar nicht|kein/.test(nt)) w.nach = 'nichts'
+    else if (/tank/.test(nt) && /belad|laden/.test(nt)) w.nach = 'beides'
+    else if (/tank/.test(nt)) w.nach = 'tanken'
+    else if (/belad|laden/.test(nt)) w.nach = 'beladen'
+  }
+  return w
+}
+// Tour-Kennungen aus Text, z. B. "k 7 und k 10" → ['K-07', 'K-10'] (nur bekannte)
+function tourenAus(t, ids) {
+  const out = []
+  for (const m of zahlen(t).matchAll(/\b([a-z])\s*-?\s*(\d{1,3})\b/g)) {
+    const id = ids.find((x) => { const k = String(x).match(/^([A-Za-z]+)-?0*(\d+)$/); return k && k[1].toLowerCase() === m[1] && +k[2] === +m[2] })
+    if (id && !out.includes(id)) out.push(id)
+  }
+  return out
+}
+
+// ---------- Formular auf dem Bildschirm bedienen ----------
+// Alles, was Schneemann einträgt, passiert sichtbar im selben Formular wie per Finger.
+const chipAn = (g) => $s(`#sheet [data-chip="${g}"].on`)
+const chipText = (g) => (chipAn(g) ? chipAn(g).textContent.trim() : '')
+function chipSetzen(g, v) {
+  const c = $s(`#sheet [data-chip="${g}"][data-val="${v}"]`)
+  if (c && !c.classList.contains('on')) c.click()
+  return !!c
+}
+function feldSetzen(id, v) {
+  const i = $s('#sheet #' + id)
+  if (!i) return
+  i.value = v
+  i.dispatchEvent(new Event('input', { bubbles: true }))
+  i.dispatchEvent(new Event('change', { bubbles: true }))
+}
+const gewaehlt = () => [...document.querySelectorAll('#sheet .check input:checked')].map((i) => i.value)
+const waehlbar = () => [...document.querySelectorAll('#sheet .check input:not(:disabled)')].map((i) => i.value)
+function tourenSetzen(ids) {
+  document.querySelectorAll('#sheet .check input:not(:disabled)').forEach((i) => { i.checked = ids.includes(i.value) })
+  $s('#sheet .sbd').dispatchEvent(new Event('change', { bubbles: true }))
+}
+const zusammenfassung = () => ($s('#rufSum') ? $s('#rufSum').textContent : '')
+const toastText = () => { const t = $s('#toast.on span'); return t ? t.textContent : '' }
+async function ergebnis(ok) {
+  await warte(30)
+  if (sheetOffen()) {
+    const e = $s('#sheet #err')
+    return sagen((e && e.textContent) || 'Das ging nicht. Bitte am Bildschirm prüfen.')
+  }
+  return sagen(toastText() ? toastText() + '.' : ok)
+}
+const erledigtNicht = (r) => sagen(r.timeout ? 'Keine Antwort, es bleibt auf dem Bildschirm.' : r.weg ? 'Hat sich erledigt.' : 'Gut, nichts geändert.')
+
+// Einsatz rufen: dieselben Schritte wie im Formular „Touren rufen“
+async function rufDialog(key) {
+  await warte(30)
+  if (!sheetOffen() || !$s('#rufSum')) return sagen('Ausgerufen wird vom Einsatzleiter am Standort.')
+  const erledigt = new Set()
+  const anwenden = (w) => {
+    if (w.stufe && chipSetzen('stufe', w.stufe)) erledigt.add('stufe')
+    if (w.zeit === 'sofort' && chipSetzen('zm', 'sofort')) erledigt.add('zeit')
+    else if (w.zeit) { chipSetzen('zm', 'zeit'); feldSetzen('rufZeit', w.zeit); erledigt.add('zeit') }
+    if (w.von) { feldSetzen('vVon', w.von); if (w.bis) feldSetzen('vBis', w.bis); erledigt.add('zeit') }
+    if (w.taet && chipSetzen('taet', w.taet)) erledigt.add('taet')
+    if (w.start && chipSetzen('start', w.start)) erledigt.add('start')
+    if (w.nach && chipSetzen('nach', w.nach)) erledigt.add('nach')
+  }
+  const REST = /(rest|alles andere|sonst alles) (wie|so)|wie vorgeschlagen|standard/
+  let rest = false
+  // Ein Schritt: fragt nur, wenn der Wert noch nicht genannt wurde
+  const schritt = async (feld, text, hilfe, eigen) => {
+    if (rest || erledigt.has(feld)) return true
+    let frageText = text
+    for (;;) {
+    const r = await ask(frageText, {
+      key, hilfe,
+      parse: (t, roh) => {
+        if (REST.test(t)) return { rest: true }
+        if (eigen) { const e = eigen(t, roh); if (e) return e }
+        const w = rufWerte(t)
+        if (Object.keys(w).length) return { w }
+        if (JA.test(t) || /^(weiter|so|lassen|bleibt)\b/.test(t)) return { ok: true }
+        if (NEIN.test(t)) return { nein: true }
+        return null
+      },
+    })
+    if (r.timeout || r.abbruch || r.weg) return false
+    // "Nein" heißt hier: anderer Wert gewünscht
+    if (r.nein) { frageText = hilfe; continue }
+    if (r.rest) rest = true
+    if (r.w) anwenden(r.w)
+    if (r.w && !erledigt.has(feld) && !r.rest) { frageText = text; continue }
+    erledigt.add(feld)
+    return true
+    }
+  }
+  const aus = async () => { api.closeSheet(); await sagen('Abgebrochen, nichts gesendet.') }
+  // 1 Touren
+  const ids = waehlbar()
+  const tourText = () => (gewaehlt().length ? 'Touren ' + liste(gewaehlt().map(tourSprech)) + '. Passt?' : 'Welche Touren? Alle, empfohlene, oder Touren nennen.')
+  for (;;) {
+    const r = await ask(tourText(), {
+      key, hilfe: 'Passt, alle, empfohlene, oder Touren nennen.',
+      parse: (t) => {
+        if (REST.test(t)) return { rest: true }
+        const ts = tourenAus(t, ids)
+        if (ts.length) return { ts }
+        if (/\balle\b/.test(t)) return { sel: 'all' }
+        if (/empfohl/.test(t)) return { sel: 'emp' }
+        if (JA.test(t)) return { ok: true }
+        if (NEIN.test(t)) return { leer: true }
+        const w = rufWerte(t)
+        return Object.keys(w).length ? { w } : null
+      },
+    })
+    if (r.timeout || r.abbruch || r.weg) return aus()
+    if (r.ts) tourenSetzen(r.ts)
+    if (r.sel) { const b = $s(`#sheet [data-act="rufSel"][data-arg="${r.sel}"]`); if (b) b.click() }
+    if (r.leer) tourenSetzen([])
+    if (r.w) anwenden(r.w)
+    if (r.rest) rest = true
+    await warte(20)
+    if (gewaehlt().length && (r.ok || r.rest || r.w)) break
+    if (gewaehlt().length && (r.ts || r.sel)) continue
+  }
+  // 2 bis 6: Stufe, Zeit, Tätigkeit, Start, Nach dem Einsatz
+  if (!(await schritt('stufe', (chipText('stufe') || 'Verbindlicher Einsatzruf') + '?', 'Einsatz, Bereitschaft oder Vorwarnung?'))) return aus()
+  const einsatz = (chipAn('stufe') || {}).dataset?.val === 'einsatz'
+  const zeitText = einsatz ? ((chipAn('zm') || {}).dataset?.val === 'sofort' ? 'Start sofort?' : 'Start um ' + $s('#rufZeit').value + '?') : `Bereithalten von ${$s('#vVon').value} bis ${$s('#vBis').value}?`
+  if (!(await schritt('zeit', zeitText, einsatz ? 'Sofort, oder eine Uhrzeit wie 5 Uhr 30.' : 'Zum Beispiel: von 4 bis 8 Uhr.'))) return aus()
+  if (!(await schritt('taet', chipText('taet') + '?', 'Fegen, streuen oder beides?'))) return aus()
+  if (!(await schritt('start', (chipText('start') || 'Am Standort') + ' starten?', 'Am Standort oder direkt am ersten Objekt?'))) return aus()
+  if (!(await schritt('nach', 'Danach ' + chipText('nach') + '?', 'Tanken und beladen, nur tanken, nur beladen, oder nichts?'))) return aus()
+  // 7 Hinweis an die Fahrer
+  if (!rest && $s('#rufNote')) {
+    const r = await ask('Hinweis an die Fahrer?', {
+      key, hilfe: 'Sag den Hinweis, oder: kein Hinweis.',
+      parse: (t, roh) => (/^(kein|keiner|nein|ohne|nichts|weiter|passt)\b/.test(t) ? { ok: true } : { text: String(roh).trim() }),
+    })
+    if (r.timeout || r.abbruch || r.weg) return aus()
+    if (r.text) feldSetzen('rufNote', r.text)
+  }
+  // Zusammenfassung vom Bildschirm vorlesen, erst dann senden
+  await warte(20)
+  for (;;) {
+    const r = await ask(zusammenfassung() + '. Senden?', {
+      key, hilfe: 'Senden, oder sag, was du ändern willst.',
+      parse: (t) => {
+        if (JA.test(t)) return { ja: true }
+        if (NEIN.test(t)) return { nein: true }
+        const w = rufWerte(t)
+        return Object.keys(w).length ? { w } : null
+      },
+    })
+    if (r.w) { anwenden(r.w); await warte(20); continue }
+    if (!r.ja) return aus()
+    await api.run('rufSend', '')
+    return ergebnis('Gesendet.')
+  }
+}
+
+// Auswahl in einem Formular-Feld (Fahrer, Fahrzeug) per Name treffen, dann bestätigen
+async function auswahlDialog(key, feldId, was, act, arg, ok) {
+  await warte(30)
+  const sel = $s('#sheet #' + feldId)
+  if (!sel || !sel.options.length) { api.closeSheet(); return sagen(`Kein ${was} frei. Bitte am Bildschirm entscheiden.`) }
+  const opts = [...sel.options]
+  for (;;) {
+    const cur = sel.options[sel.selectedIndex].textContent.split('·')[0].trim()
+    const r = await ask(`${was}: ${cur}?`, {
+      key, hilfe: `Ja, oder einen anderen ${was} nennen.`,
+      parse: (t) => {
+        if (JA.test(t)) return { ja: true }
+        const o = opts.find((x) => norm(x.textContent).split(' ').some((w) => w.length > 2 && t.split(' ').includes(w)))
+        if (o) return { v: o.value }
+        if (/^(andere|nachste|weiter)/.test(t)) return { next: true }
+        if (NEIN.test(t)) return { nein: true }
+        return null
+      },
+    })
+    if (r.v) { sel.value = r.v; continue }
+    if (r.next) { sel.selectedIndex = (sel.selectedIndex + 1) % opts.length; continue }
+    if (!r.ja) { api.closeSheet(); return erledigtNicht(r) }
+    await api.run(act, arg)
+    return ergebnis(ok)
+  }
+}
+
+// Kontrollfahrt anfragen: dieselben Felder wie im Formular
+async function kfDialog() {
+  await api.run('kfReq', '')
+  await warte(30)
+  if (!sheetOffen()) return
+  const L = api.lage()
+  if ($s('#sheet [data-chip="scope"]')) {
+    const r = await ask('Kontrollfahrt für alle Standorte?', {
+      hilfe: 'Alle, oder Standorte nennen.',
+      parse: (t) => {
+        const st = L.standorte.filter((s) => norm(s.n).split(' ').some((w) => w.length > 3 && t.includes(w)))
+        if (st.length) return { st }
+        if (JA.test(t) || /\balle\b/.test(t)) return { ja: true }
+        return NEIN.test(t) ? { nein: true } : null
+      },
+    })
+    if (r.timeout || r.abbruch || r.nein) { api.closeSheet(); return erledigtNicht(r) }
+    if (r.st) {
+      chipSetzen('scope', r.st.length === 1 ? 'einzeln' : 'standort')
+      document.querySelectorAll('#sheet [data-chip="sts"]').forEach((c) => { const soll = r.st.some((s) => s.id === c.dataset.val); if (soll !== c.classList.contains('on')) c.click() })
+    }
+  }
+  const r2 = await ask(`Start ${$s('#kfZeit').value === new Date().toTimeString().slice(0, 5) ? 'jetzt' : 'um ' + $s('#kfZeit').value}?`, {
+    hilfe: 'Ja, oder eine Uhrzeit nennen.',
+    parse: (t) => { const z = zeitAus(t); if (z) return { z }; if (JA.test(t) || /jetzt|sofort/.test(t)) return { ja: true }; return NEIN.test(t) ? { nein: true } : null },
+  })
+  if (r2.timeout || r2.abbruch || r2.nein) { api.closeSheet(); return erledigtNicht(r2) }
+  if (r2.z) feldSetzen('kfZeit', r2.z)
+  await api.run('kfSend', '')
+  return ergebnis('Kontrollfahrt angefragt.')
 }
 
 // ---------- Meldungen ansagen ----------
@@ -322,124 +623,186 @@ function pruefen() {
     }
   })
   schlange = schlange.filter((k) => keys.has(k))
-  // Meldung wurde inzwischen am Bildschirm erledigt
-  if (frage && frage.key && !keys.has(frage.key) && !frage.fluss) {
-    frageSchliessen()
-    sagen('Das hat sich erledigt, es wurde schon bearbeitet.').then(weiter)
-    return
-  }
+  // Meldung wurde inzwischen am Bildschirm (oder von jemand anderem) erledigt
+  if (frage && frage.key && !keys.has(frage.key) && !sheetOffen()) antwort({ weg: true })
   weiter()
 }
-let neuSeitStart = false
 function weiter() {
-  if (!on || spricht || frage || !schlange.length) return
-  const k = schlange.shift(), L = api.lage(), m = L.meldungen.find((x) => keyOf(x) === k)
-  if (!m) return weiter()
-  ansagen(m, L)
-}
-
-function ansagen(m, L) {
-  const intro = neuSeitStart ? ANSAGE + ' ' : ''
-  zeigeGehoert('')
-  if (neuSeitStart) ping()
-  const text = intro + m.text + '.'
-  if (L.nurLesen) return sagen(text).then(weiter)
-  const [art, id] = m.voice.split(':')
-  const key = keyOf(m)
-  const F = (frageText, ja, extra = {}) => {
-    sagen(text + ' ' + frageText).then(() => frageStellen({ key, text: frageText, ja, ...extra }))
-  }
-  if (art === 'ausrufen') return F('Soll ich jetzt ausrufen? Ja, nein oder später.', async () => { await api.run('ausrufen', id); await sagen('Ausgerufen. Die Fahrer sind benachrichtigt.') })
-  if (art === 'eigen') return F('Soll ich eigenmächtig ausrufen? Das wird so dokumentiert.', async () => { await api.run('eigen', id); await sagen('Eigenmächtig ausgerufen und dokumentiert.') })
-  if (art === 'anrufen') {
-    const tel = L.tel(id)
-    if (!tel) return sagen(text + ' Für diese Person ist keine Telefonnummer hinterlegt.').then(weiter)
-    return F(`Soll ich ${L.nm(id)} anrufen?`, async () => { await sagen('Ich rufe an.'); location.href = 'tel:' + tel.replace(/[^\d+]/g, '') })
-  }
-  if (art === 'frei') {
-    return F('Stimmst du zu? Ja, nein oder später.', async () => {
-      await api.run('frei', id)
-      await api.run('freiOk', id)
-      await sagen('Zugestimmt. Der Einsatzleiter kann jetzt ausrufen.')
-    }, {
-      nein: (f) => {
-        const gr = [[/beobacht/, 'Lage weiter beobachten'], [/kontroll/, 'Erst Kontrollfahrt abwarten'], [/bereitschaft/, 'Nur Bereitschaft schicken']]
-        const gt = 'Lage weiter beobachten, erst Kontrollfahrt abwarten, oder nur Bereitschaft schicken?'
-        return sagen('Warum nicht? ' + gt).then(() => frageStellen({
-          key: f.key, text: 'Grund', grund: gr, grundText: gt,
-          grundWahl: async (g) => {
-            await api.run('frei', id)
-            const c = document.querySelector(`#sheet [data-chip="grund"][data-val="${g}"]`)
-            if (c) c.click()
-            await api.run('freiNein', id)
-            await sagen(`Nein mit Grund: ${g}. Der Einsatzleiter ist informiert.`)
-          },
-          abbruch: () => sagen('Gut, keine Antwort gesendet.'),
-        }))
-      },
-    })
-  }
-  if (art === 'glBefund' || art === 'elBefund') {
-    const b = L.befunde[id]
-    const gesehenMarkieren = async () => { await api.run('kfView', id); api.closeSheet() }
-    if (!b || !b.emp.length) return sagen(text).then(gesehenMarkieren).then(weiter)
-    const frageText = art === 'glBefund' ? 'Soll ich den Einsatz für die empfohlenen Touren vorbereiten?' : `Soll ich dem Einsatzleiter den Einsatz für ${liste(b.emp.map(tourSprech))} empfehlen?`
-    return F(frageText, async () => {
-      await gesehenMarkieren()
-      if (art === 'glBefund') {
-        await api.run('ruf', b.emp.join(','))
-        await zuSheetFrage(key, 'rufSum', 'rufSend', '', 'Senden?', 'Gesendet.')
-      } else {
-        await api.run('empf', b.g)
-        const n = document.querySelectorAll('#sheet .check input:checked').length
-        if (!document.querySelector('#sheet.on')) return sagen('Alle Touren dort sind schon gerufen oder angefragt.')
-        await zuSheetFrage(key, null, 'empfSend', b.g, `Empfehlung für ${plural(n, 'Tour', 'Touren')} an den Einsatzleiter senden?`, 'Empfehlung gesendet.')
-      }
-    }, { nein: () => gesehenMarkieren().then(() => sagen('Befund als gelesen markiert.')) })
-  }
-  // Meldungen ohne eigenen Sprachschritt
-  if (m.dringend) return F('Das entscheidest du am Bildschirm. Soll ich es öffnen?', async () => { await api.run(m.act, m.arg); await sagen('Geöffnet.') })
-  return sagen(text).then(weiter)
-}
-
-// Öffnetes Formular: Zusammenfassung vom Bildschirm vorlesen und bestätigen lassen
-async function zuSheetFrage(key, sumId, act, arg, frageText, ok) {
-  await new Promise((r) => setTimeout(r, 30))
-  const sum = sumId && document.getElementById(sumId) ? document.getElementById(sumId).textContent : ''
-  await sagen((sum ? sum + '. ' : '') + frageText + ' Ja oder nein.')
-  frageStellen({
-    key, fluss: true, text: frageText,
-    ja: async () => {
-      await api.run(act, arg)
-      if (document.querySelector('#sheet.on')) {
-        const err = document.querySelector('#sheet #err')
-        return sagen((err && err.textContent) || 'Das ging nicht. Bitte am Bildschirm prüfen.')
-      }
-      // dieselbe Rückmeldung wie auf dem Bildschirm
-      const t = document.querySelector('#toast.on span')
-      await sagen(t && t.textContent ? t.textContent + '.' : ok)
-    },
-    nein: async () => { api.closeSheet(); await sagen('Abgebrochen, nichts gesendet.') },
+  if (!on || laeuft || !schlange.length) return
+  starte(async () => {
+    while (on && schlange.length) {
+      const k = schlange.shift(), m = api.lage().meldungen.find((x) => keyOf(x) === k)
+      if (m) await ablauf(m)
+    }
   })
 }
 
-function frageStellen(f) {
-  if (!on) return
-  frage = f
-  clearTimeout(frageTimer)
-  frageTimer = setTimeout(() => {
-    if (frage !== f) return
-    const fl = f.fluss
-    frageSchliessen()
-    if (fl) api.closeSheet()
-    sagen('Keine Antwort. Ich lasse es auf dem Bildschirm stehen.').then(weiter)
-  }, ANTWORT_MS)
-  status()
+async function ablauf(m) {
+  const L = api.lage()
+  if (neuSeitStart) ping()
+  const text = (neuSeitStart ? ANSAGE + ' ' : '') + m.text + '.'
+  zeigeGehoert('')
+  if (L.nurLesen) return sagen(text)
+  const [art, id] = m.voice.split(':')
+  const key = keyOf(m)
+  const frag = (f, o = {}) => ask(text + ' ' + f, { key, ...o })
+
+  if (art === 'ausrufen') {
+    const v = L.vors.find((x) => x.id === id)
+    const r = await frag(`${v ? v.cfg + '.' : ''} Ausrufen?`, { hilfe: 'Ja, ändern, oder später.', parse: (t) => (/andern|anpass|aender/.test(t) ? { aendern: true } : jaNein(t)) })
+    if (r.aendern) { await api.run('anpassen', id); return rufDialog(key) }
+    if (!r.ja) return erledigtNicht(r)
+    await api.run('ausrufen', id)
+    return ergebnis('Ausgerufen.')
+  }
+  if (art === 'eigen') {
+    const r = await frag('Eigenmächtig ausrufen? Wird dokumentiert.')
+    if (!r.ja) return erledigtNicht(r)
+    await api.run('eigen', id)
+    return ergebnis('Eigenmächtig ausgerufen.')
+  }
+  if (art === 'anrufen') {
+    const tel = L.tel(id)
+    if (!tel) return sagen(text + ' Keine Telefonnummer hinterlegt.')
+    const r = await frag(`${L.nm(id)} anrufen?`)
+    if (!r.ja) return erledigtNicht(r)
+    await sagen('Ich rufe an.')
+    location.href = 'tel:' + tel.replace(/[^\d+]/g, '')
+    return
+  }
+  if (art === 'keineAntwort') {
+    const [tid, pid] = id.split('|'), tel = L.tel(pid)
+    const r = await frag(`${tel ? 'Anrufen oder anderen Fahrer rufen?' : 'Anderen Fahrer rufen?'}`, { hilfe: 'Anrufen, anderer Fahrer, oder später.', parse: (t) => (/anruf|telefon/.test(t) ? { anruf: true } : /ander|neu|ersatz|jemand/.test(t) ? { neu: true } : JA.test(t) && !tel ? { neu: true } : jaNein(t)) })
+    if (r.anruf && tel) { await sagen('Ich rufe an.'); location.href = 'tel:' + tel.replace(/[^\d+]/g, ''); return }
+    if (!r.neu) return erledigtNicht(r)
+    await api.run('tour', tid)
+    return auswahlDialog(key, 'newFa', 'Fahrer', 'reassign', tid, 'Neuer Fahrer gerufen.')
+  }
+  if (art === 'neu') {
+    const r = await frag('Anderen Fahrer rufen?')
+    if (!r.ja) return erledigtNicht(r)
+    await api.run('tour', id)
+    return auswahlDialog(key, 'newFa', 'Fahrer', 'reassign', id, 'Neuer Fahrer gerufen.')
+  }
+  if (art === 'ersatz') {
+    const r = await frag('Ersatzfahrzeug zuweisen?')
+    if (!r.ja) return erledigtNicht(r)
+    await api.run('tour', id)
+    return auswahlDialog(key, 'newFz', 'Fahrzeug', 'ersatz', id, 'Ersatzfahrzeug zugewiesen.')
+  }
+  if (art === 'rekFa') {
+    const r = await frag('Fahrer bestimmen?')
+    if (!r.ja) return erledigtNicht(r)
+    await api.run('rekAssign', id)
+    return auswahlDialog(key, 'raFa', 'Fahrer', 'rekAssignOk', id, 'Reklamation zugewiesen.')
+  }
+  if (art === 'frei') {
+    const v = L.vors.find((x) => x.id === id)
+    const k = v && L.kontrolle[v.g]
+    const info = [v && v.cfg, k && k.status === 'befund' ? `Befund ${k.belag}` : 'Kein Befund', v && L.ein[v.g] ? 'Einsatzleiter: ' + L.ein[v.g] : ''].filter(Boolean).join('. ')
+    const r = await frag(info + '. Zustimmen?', { hilfe: 'Ja, nein, oder später.' })
+    if (r.ja) {
+      await api.run('frei', id)
+      await api.run('freiOk', id)
+      return ergebnis('Zugestimmt.')
+    }
+    if (!r.nein) return erledigtNicht(r)
+    const gr = [[/beobacht/, 'Lage weiter beobachten'], [/kontroll/, 'Erst Kontrollfahrt abwarten'], [/bereitschaft/, 'Nur Bereitschaft schicken']]
+    const g = await ask('Grund? Beobachten, Kontrollfahrt abwarten, oder nur Bereitschaft.', { key, hilfe: 'Beobachten, Kontrollfahrt, oder Bereitschaft.', parse: (t) => { const x = gr.find(([re]) => re.test(t)); return x ? { g: x[1] } : null } })
+    if (!g.g) return erledigtNicht(g)
+    await api.run('frei', id)
+    const c = $s(`#sheet [data-chip="grund"][data-val="${g.g}"]`)
+    if (c) c.click()
+    await api.run('freiNein', id)
+    return ergebnis(`Nein gesendet: ${g.g}.`)
+  }
+  if (art === 'glBefund' || art === 'elBefund') {
+    const b = L.befunde[id]
+    const gelesen = async () => { await api.run('kfView', id); api.closeSheet() }
+    const kb = b && L.kontrolle[b.g]
+    const was = kb && kb.status === 'befund' ? `${kb.belag}${kb.note ? ', ' + kb.note : ''}. ` : ''
+    if (!b || !b.emp.length) { await sagen(text + ' ' + was); return gelesen() }
+    if (art === 'glBefund') {
+      const r = await frag(`${was}Empfohlen ${liste(b.emp.map(tourSprech))}. Einsatz vorbereiten?`)
+      await gelesen()
+      if (!r.ja) return r.nein ? sagen('Als gelesen markiert.') : erledigtNicht(r)
+      await api.run('ruf', b.emp.join(','))
+      return rufDialog(key)
+    }
+    const r = await frag(`${was}Einsatzleiter den Einsatz für ${liste(b.emp.map(tourSprech))} empfehlen?`)
+    await gelesen()
+    if (!r.ja) return r.nein ? sagen('Als gelesen markiert.') : erledigtNicht(r)
+    await api.run('empf', b.g)
+    await warte(30)
+    if (!sheetOffen()) return sagen(toastText() || 'Dort ist schon alles gerufen oder angefragt.')
+    const r2 = await ask(`Empfehlung für ${liste(gewaehlt().map(tourSprech))} senden?`, { key })
+    if (!r2.ja) { api.closeSheet(); return erledigtNicht(r2) }
+    await api.run('empfSend', b.g)
+    return ergebnis('Empfehlung gesendet.')
+  }
+  // Meldungen ohne eigenen Sprachschritt
+  if (m.dringend) {
+    const r = await frag('Am Bildschirm öffnen?')
+    if (!r.ja) return erledigtNicht(r)
+    await api.run(m.act, m.arg)
+    return sagen('Ist offen.')
+  }
+  return sagen(text)
 }
-function frageSchliessen() {
-  frage = null
-  clearTimeout(frageTimer)
-  status()
+
+// ---------- Befehle ohne Meldung ----------
+function befehl(t) {
+  const L = api.lage()
+  if (L.nurLesen) return /\b(ausrufen|rufen|vorbereiten|anfragen|empfehlen|zustimmen|einschatzung)\b/.test(t) ? () => sagen('Als Geschäftsführung kann ich für dich nur vorlesen.') : null
+  if (L.role === 'gl' && /(einsatz (vorbereiten|ausrufen|starten)|touren? (rufen|ausrufen|raus)|ausrufen)/.test(t)) {
+    return async () => {
+      const ids = L.touren.filter((x) => x.g === L.geb)
+      const vor = tourenAus(t, ids.map((x) => x.id))
+      const emp = vor.length ? vor : (L.befunde && Object.values(L.befunde).filter((b) => b.g === L.geb).flatMap((b) => b.emp)) || []
+      await api.run('ruf', emp.join(','))
+      await warte(30)
+      if (vor.length && !gewaehlt().length && sheetOffen()) await sagen(`${liste(vor.map(tourSprech))} ${vor.length === 1 ? 'ist' : 'sind'} schon gerufen oder angefragt.`)
+      // Werte aus dem Befehl gleich übernehmen, z. B. "Einsatz vorbereiten, sofort, nur streuen"
+      await warte(30)
+      const w = rufWerte(t)
+      if (w.zeit === 'sofort') chipSetzen('zm', 'sofort'); else if (w.zeit) { chipSetzen('zm', 'zeit'); feldSetzen('rufZeit', w.zeit) }
+      if (w.stufe) chipSetzen('stufe', w.stufe)
+      if (w.taet) chipSetzen('taet', w.taet)
+      if (w.start) chipSetzen('start', w.start)
+      if (w.nach) chipSetzen('nach', w.nach)
+      return rufDialog(null)
+    }
+  }
+  if ((L.role === 'gl' || L.role === 'el') && /kontrollfahrt (anfragen|anfordern|bestellen|losschicken)|kontrollfahrt bitte/.test(t)) return kfDialog
+  if (L.role === 'el' && /einsatz empfehlen/.test(t)) {
+    const st = L.standorte.find((s) => norm(s.n).split(' ').some((w) => w.length > 3 && t.includes(w)))
+    if (!st) return () => sagen('Für welchen Standort? Sag zum Beispiel: Einsatz empfehlen für ' + (L.standorte[0] || { n: 'Spandau' }).n + '.')
+    return async () => {
+      await api.run('empf', st.id)
+      await warte(30)
+      if (!sheetOffen()) return sagen(toastText() || 'Dort ist schon alles gerufen oder angefragt.')
+      const ts = tourenAus(t, waehlbar())
+      if (ts.length) tourenSetzen(ts)
+      else if (!gewaehlt().length) tourenSetzen(waehlbar())
+      const r = await ask(`Empfehlung für ${liste(gewaehlt().map(tourSprech))} an ${st.n} senden?`)
+      if (!r.ja) { api.closeSheet(); return erledigtNicht(r) }
+      await api.run('empfSend', st.id)
+      return ergebnis('Empfehlung gesendet.')
+    }
+  }
+  if (L.role === 'gl') {
+    const e = t.match(/einschatzung\b.*\b(ruhig|beobachten|einsatz empfohlen|einsatz)\b/)
+    if (e) {
+      const v = { ruhig: 'Ruhig', beobachten: 'Beobachten', 'einsatz empfohlen': 'Einsatz empfohlen', einsatz: 'Einsatz empfohlen' }[e[1]]
+      return async () => { await api.run('ein', v); await sagen(`Einschätzung ${v} an die Gebietsleitung.`) }
+    }
+  }
+  const o = t.match(/\b(offne|zeig|zeige)\b.*\btour\s+([a-z])\s*(\d{1,3})\b/)
+  if (o) {
+    const id = tourenAus(o[2] + ' ' + o[3], L.touren.map((x) => x.id))[0]
+    if (id) return async () => { await api.run('tour', id); await sagen('Tour ' + tourSprech(id) + ' ist offen.') }
+  }
+  return null
 }
 
 // ---------- Oberfläche ----------
@@ -462,8 +825,9 @@ function bauen() {
   p.setAttribute('aria-label', 'Assistent Schneemann')
   p.innerHTML = `<div class="snowhead"><span class="dot" aria-hidden="true"></span><b id="snowSt">Schneemann</b><button type="button" class="snowx" id="snowOff">Beenden</button></div>
     <p class="said" id="snowSaid"></p><p class="heard" id="snowHeard"></p>
-    <div class="snowans" id="snowAns" hidden><button type="button" class="btn o sm" data-sn="ja">Ja</button><button type="button" class="btn sm" data-sn="nein">Nein</button><button type="button" class="btn sm" data-sn="spaeter">Später</button><button type="button" class="btn sm" data-sn="nochmal">Wiederholen</button></div>
-    <form class="snowtype" id="snowForm"><input id="snowIn" type="text" placeholder="Frage tippen, z. B. Wie viele Touren sind draußen?" aria-label="Frage an Schneemann" autocomplete="off"><button class="btn sm" type="submit">Fragen</button></form>
+    <div class="snowans" id="snowAns" hidden><button type="button" class="btn o sm" data-sn="ja">Ja</button><button type="button" class="btn sm" data-sn="nein">Nein</button><button type="button" class="btn sm" data-sn="spaeter">Später</button><button type="button" class="btn sm" data-sn="nochmal">Nochmal</button></div>
+    <form class="snowtype" id="snowForm"><input id="snowIn" type="text" placeholder="Tippen, z. B. Wie viele Touren sind draußen?" aria-label="An Schneemann" autocomplete="off"><button class="btn sm" type="submit">Senden</button></form>
+    <div class="snowtempo" role="group" aria-label="Sprechtempo"><span>Tempo</span>${TEMPI.map(([v, l]) => `<button type="button" data-tempo="${v}" aria-pressed="${+v === tempo}">${l}</button>`).join('')}</div>
     <p class="snowhint" id="snowHint"></p>`
   document.querySelector('header.top').after(p)
   ui = { btn, p, st: p.querySelector('#snowSt'), said: p.querySelector('#snowSaid'), heard: p.querySelector('#snowHeard'), ans: p.querySelector('#snowAns'), hinweis: p.querySelector('#snowHint') }
@@ -478,6 +842,14 @@ function bauen() {
     const b = e.target.closest('[data-sn]')
     if (!b) return
     verstehen({ ja: 'ja', nein: 'nein', spaeter: 'später', nochmal: 'wiederholen' }[b.dataset.sn])
+  }
+  p.querySelector('.snowtempo').onclick = (e) => {
+    const b = e.target.closest('[data-tempo]')
+    if (!b) return
+    tempo = +b.dataset.tempo
+    try { localStorage.setItem(TKEY, String(tempo)) } catch (x) {}
+    p.querySelectorAll('[data-tempo]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+    if (!spricht && !frage) sagen('So schnell spreche ich jetzt.', { merken: false })
   }
   // Demo: Testmeldung für die aktuelle Rolle auslösen
   if (api.demoEreignis) {
@@ -498,8 +870,8 @@ function status() {
   ui.btn.querySelector('.tx').textContent = on ? 'Schneemann ist aktiv' : 'Assistent Schneemann aktivieren'
   ui.p.hidden = !on
   ui.p.dataset.st = spricht ? 'spricht' : frage ? 'frage' : hoert ? 'hoert' : 'still'
-  ui.st.textContent = spricht ? 'Schneemann spricht …' : frage ? (frage.grund ? 'Wartet auf den Grund' : 'Wartet auf deine Antwort: Ja, Nein oder Später') : hoert ? 'Schneemann hört zu' : SR ? 'Schneemann ist bereit' : 'Schneemann liest vor'
-  ui.ans.hidden = !frage || !!frage.grund
+  ui.st.textContent = frage ? 'Wartet auf deine Antwort' + (spricht ? ' · spricht' : '') : spricht ? 'Schneemann spricht' : hoert ? 'Schneemann hört zu' : SR ? 'Schneemann ist bereit' : 'Schneemann liest vor'
+  ui.ans.hidden = !frage
 }
 
 // Sichtbarkeit des Knopfs je nach Rolle (auch beim Rollenwechsel im Admin-Menü)
@@ -520,11 +892,11 @@ async function an() {
   // Sprechen direkt im Klick starten, sonst blockiert iOS die Ausgabe
   const L = api.lage()
   const m = L.meldungen
-  const gruss = `Schneemann ist aktiv. Du bist ${L.rolle}${L.nurLesen ? ', ich lese nur vor' : ''}. ${kurzLage(L)} ${m.length ? (m.length === 1 ? 'Eine Meldung liegt an.' : m.length + ' Meldungen liegen an.') : 'Gerade liegt nichts an.'}`
+  const gruss = `Schneemann aktiv${L.nurLesen ? ', nur Auskunft' : ''}. ${kurzLage(L)} ${m.length ? (m.length === 1 ? 'Eine Meldung.' : m.length + ' Meldungen.') : 'Nichts offen.'}`
   m.forEach((x) => { const k = keyOf(x); gesehen.add(k); schlange.push(k) })
   const s = sagen(gruss)
-  let hinw = []
-  if (!SR) hinw.push('Dieser Browser kann keine Sprache erkennen. Schneemann liest vor, Fragen bitte unten eintippen. Am besten Chrome oder Safari nutzen.')
+  const hinw = []
+  if (!SR) hinw.push('Dieser Browser kann keine Sprache erkennen. Schneemann liest vor, Antworten bitte unten tippen. Am besten Chrome oder Safari nutzen.')
   if (!kannSprechen) hinw.push('Dieser Browser kann nicht vorlesen.')
   try {
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -534,7 +906,7 @@ async function an() {
       hinw.push(lbl ? `Mikrofon: ${lbl}.` + (/blue|bt|headset|airpods|buds|hands|jabra|plantronics|poly|bose|sony/i.test(lbl) ? '' : ' Für das Headset es per Bluetooth mit dem Handy verbinden, dann nimmt das Handy es automatisch.') : 'Mikrofon freigegeben. Ein verbundenes Bluetooth-Headset nutzt das Handy automatisch.')
     }
   } catch (e) {
-    hinw.push('Das Mikrofon wurde nicht freigegeben. Schneemann liest trotzdem vor, Fragen bitte unten eintippen.')
+    hinw.push('Das Mikrofon wurde nicht freigegeben. Schneemann liest trotzdem vor, Antworten bitte unten tippen.')
   }
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen') } catch (e) {}
   hinw.push('Bildschirm bleibt an, solange Schneemann aktiv ist. Mit gesperrtem Handy hört der Browser nicht zu.')
@@ -546,12 +918,13 @@ async function an() {
 
 function aus(sagenOk) {
   if (!on) return
-  frageSchliessen()
+  if (frage) antwort({ abbruch: true })
   schlange = []
   if (kannSprechen) speechSynthesis.cancel()
   if (sagenOk && kannSprechen) {
-    const u = new SpeechSynthesisUtterance('Schneemann ist aus.')
+    const u = new SpeechSynthesisUtterance('Schneemann aus.')
     u.lang = 'de-DE'
+    u.rate = tempo
     if (stimme) u.voice = stimme
     speechSynthesis.speak(u)
   }
@@ -576,8 +949,8 @@ export function schneemann(a) {
   api = a
   bauen()
   schneemannRolle()
-  setInterval(pruefen, 1500)
+  setInterval(pruefen, 1000)
 }
 
 // für Tests ohne Mikrofon
-export const _test = { verstehen, fragen: (t) => fragen(norm(t)), sprechText }
+export const _test = { verstehen, fragen: (t) => fragen(norm(t)), sprechText, zeitAus: (t) => zeitAus(norm(t)), rufWerte: (t) => rufWerte(norm(t)) }
