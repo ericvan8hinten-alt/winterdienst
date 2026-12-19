@@ -1,7 +1,8 @@
 // Winterdienst Einsatz-App (Beta)
 // Ablauf und Oberfläche aus dem Prototyp vom 10.12.2026, jetzt mit gemeinsamer
 // Datenbank (Supabase), Anmeldung per Telefon und Fotos im Dateispeicher.
-import { anmelden, abmelden, fsrc, bilderLaden, hochladen, fotoVerkleinern, gps, sb, KEYPFX } from '../lib/sb.js'
+import { anmelden, abmelden, fsrc, bilderLaden, hochladen, fotoVerkleinern, gps, sb, KEYPFX, DEMO } from '../lib/sb.js'
+import { schneemann, schneemannRolle } from './schneemann.js'
 import { D, ladeAlles, live, diffSync, insert, upsert, hooks, flush, queueSize } from './daten.js'
 
 const MIN = 6e4
@@ -453,6 +454,7 @@ function render() {
   $('#whoName').textContent = p.n
   $('#whoRole').textContent = (ROLE[S.role] || S.role) + (p.g ? ' · Standort ' + gn(p.g) + (GEB[p.g] && GEB[p.g].r ? ' (' + GEB[p.g].r + ')' : '') : p.mob ? ' · unterwegs, alle Standorte' : '') + (ME.rolle === 'admin' && id !== ME.id ? ' · Ansicht als Admin' : '')
   $('#roleShort').textContent = ROLE[S.role] || 'Menü'
+  schneemannRolle()
   $('#clock').textContent = hm(now())
   let v
   if (S.role === 'gl') v = viewGL(); else if (S.role === 'el') v = viewEL(); else if (S.role === 'kf') v = viewKF(); else if (S.role === 'fa') v = viewFA(); else if (S.role === 'ez') v = viewEZ(); else if (S.role === 'ws') v = viewWS()
@@ -463,29 +465,34 @@ function render() {
   if (at) { dk.hidden = false; dk.innerHTML = `<div class="in"><button class="btn" data-act="karte" data-arg="${esc(at.id)}">Route und Navi</button><button class="btn r" data-act="hilfe" data-arg="${esc(at.id)}">Soforthilfe</button></div>` } else { dk.hidden = true; dk.innerHTML = '' }
   showPop()
 }
-function reactBanner() {
-  let b = []
+// Was die Rolle jetzt tun muss: [Farbe, Text, Aktion, Sprachschritt für Schneemann]
+function reactItems() {
+  const b = []
   if (S.role === 'gl') {
     const g = myGeb(), sc = (t) => t && t.g === g
-    S.vors.filter((v) => v.st === g && v.status === 'ja').forEach((v) => b.push(['rot', `${nm(v.antwort.by)} ${v.src === 'gl' ? 'empfiehlt' : 'stimmt zu'}: ${v.tours.join(', ')} · jetzt ausrufen`, 'top:']))
-    S.vors.filter((v) => v.st === g && v.status === 'offen' && now() - v.at >= 10 * MIN).forEach((v) => b.push(['rot', `Keine Antwort der Gebietsleitung seit ${Math.floor((now() - v.at) / MIN)} Min · eigenmächtig ausrufen möglich`, 'top:']))
-    S.tours.filter((t) => sc(t) && noAnswer(t)).forEach((t) => b.push(['rot', `Keine Antwort von ${nm(t.fa)} auf ${t.id} · bitte anrufen`, 'tour:' + t.id]))
+    S.vors.filter((v) => v.st === g && v.status === 'ja').forEach((v) => b.push(['rot', `${nm(v.antwort.by)} ${v.src === 'gl' ? 'empfiehlt' : 'stimmt zu'}: ${v.tours.join(', ')} · jetzt ausrufen`, 'top:', 'ausrufen:' + v.id]))
+    S.vors.filter((v) => v.st === g && v.status === 'offen' && now() - v.at >= 10 * MIN).forEach((v) => b.push(['rot', `Keine Antwort der Gebietsleitung seit ${Math.floor((now() - v.at) / MIN)} Min · eigenmächtig ausrufen möglich`, 'top:', 'eigen:' + v.id]))
+    S.tours.filter((t) => sc(t) && noAnswer(t)).forEach((t) => b.push(['rot', `Keine Antwort von ${nm(t.fa)} auf ${t.id} · bitte anrufen`, 'tour:' + t.id, 'anrufen:' + t.fa]))
     S.tours.filter((t) => sc(t) && t.kein && t.phase !== 'fertig').forEach((t) => b.push(['rot', `${t.id}: Fahrzeug gesperrt · Ersatz zuweisen`, 'tour:' + t.id]))
     S.tours.filter((t) => sc(t) && t.ruf && t.ruf.antwort === 'nein' && t.phase === 'ruhe').forEach((t) => b.push(['rot', `${nm(t.fa)} nicht verfügbar für ${t.id} · neu besetzen`, 'tour:' + t.id]))
-    S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe' && sc(T(c.tour))).forEach((c) => b.push(['rot', `Soforthilfe von ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour]))
+    S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe' && sc(T(c.tour))).forEach((c) => b.push(['rot', `Soforthilfe von ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour, 'anrufen:' + c.by]))
     S.schaeden.filter((d) => FZ(d.fz) && FZ(d.fz).st === g && d.status === 'neu').forEach((d) => { const sla = (!d.fahrbereit || d.dring === 'sofort') ? 5 : 15, o = now() - d.at > sla * MIN; b.push([o ? 'rot' : 'info', o ? `${nm(d.team)} antwortet nicht seit ${Math.floor((now() - d.at) / MIN)} Min · ${FZ(d.fz).kz}, Tour ${d.tour}` : `Schaden gemeldet: ${FZ(d.fz).kz} · ${d.teil}${d.fahrbereit ? '' : ' · nicht fahrbereit'} · ${nm(d.team)} informiert`, 'tour:' + d.tour]) })
     S.faelle.filter((c) => c.status === 'offen' && c.typ !== 'hilfe' && sc(T(c.tour)) && now() - c.at > 5 * MIN).forEach((c) => b.push(['rot', `Zentrale antwortet nicht seit ${Math.floor((now() - c.at) / MIN)} Min · ${(c.note || FTYP[c.typ]).split(':')[0]}, Tour ${c.tour}`, 'tour:' + c.tour]))
     S.tours.filter((t) => sc(t) && t.nachOk && t.nachOk.ok === false && now() - t.endAt < 120 * MIN).forEach((t) => b.push(['info', `${t.id}: nicht getankt oder beladen · ${t.nachOk.grund}`, 'tour:' + t.id]))
-    S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.gl) && k.sts[0] === g).forEach((k) => b.push(['info', `Neuer Befund von ${nm(k.kf)}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id]))
+    S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.gl) && k.sts[0] === g).forEach((k) => b.push(['info', `Neuer Befund von ${nm(k.kf)}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id, 'glBefund:' + k.id]))
   }
   if (S.role === 'el') {
-    S.vors.filter((v) => v.status === 'offen').forEach((v) => b.push(['rot', `Entscheidung nötig: ${gn(v.st)} fragt Einsatz an (${v.tours.join(', ')})`, 'frei:' + v.id]))
+    S.vors.filter((v) => v.status === 'offen').forEach((v) => b.push(['rot', `Entscheidung nötig: ${gn(v.st)} fragt Einsatz an (${v.tours.join(', ')})`, 'frei:' + v.id, 'frei:' + v.id]))
     S.rek.filter((r) => r.status === 'entscheidung').forEach((r) => b.push(['rot', 'Reklamation ohne passenden Fahrer · entscheiden', 'rekAssign:' + r.id]))
     S.vors.filter((v) => v.status === 'eigen' && now() - v.eigenAt < 60 * MIN).forEach((v) => b.push(['info', `${gn(v.st)}: eigenmächtig ausgerufen von ${first(v.by)}`, 'stView:' + v.st]))
-    S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.el)).forEach((k) => b.push(['info', `Befund ${gn(k.sts[0])}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id]))
+    S.kf.filter((k) => k.status === 'befund' && !(k.seen && k.seen.el)).forEach((k) => b.push(['info', `Befund ${gn(k.sts[0])}: ${k.befund.emp.length} Touren empfohlen`, 'kfView:' + k.id, 'elBefund:' + k.id]))
     S.faelle.filter((c) => c.status === 'offen' && c.typ === 'hilfe').forEach((c) => b.push(['info', `Soforthilfe ${nm(c.by)} · Tour ${c.tour}${c.note ? ' · ' + c.note : ''}`, 'tour:' + c.tour]))
   }
   if (S.role === 'ws') S.schaeden.filter((d) => d.team === S.wsp && d.status === 'neu' && FZ(d.fz)).forEach((d) => b.push(['rot', 'Neue Schadensmeldung ' + FZ(d.fz).kz, 'fzView:' + d.fz]))
+  return b
+}
+function reactBanner() {
+  let b = reactItems()
   if (!b.length) return ''
   let more = ''; if (b.length > 2) { more = `<button class="btn sm" data-act="allB">${UI.allB ? 'Weniger anzeigen' : '+ ' + (b.length - 2) + ' weitere anzeigen'}</button>`; if (!UI.allB) b = b.slice(0, 2) }
   return b.map(([c, t, a]) => { const [act, arg] = a.split(':'); return `<button class="react${c === 'info' ? ' info' : ''}" data-act="${act}" data-arg="${esc(arg)}"><span class="dot"></span><span>${c === 'info' ? '' : 'Jetzt reagieren: '}${esc(t)}</span></button>` }).join('') + more
@@ -879,6 +886,48 @@ $('#veil').onclick = closeSheet
 new MutationObserver((ms) => { for (const m of ms) { const e = m.target.nodeType === 1 ? m.target : m.target.parentElement; if (e && e.closest && e.closest('.err') && e.textContent.trim()) { e.closest('.err').scrollIntoView({ block: 'center', behavior: 'smooth' }); break } } }).observe($('#sheet'), { subtree: true, childList: true, characterData: true })
 setInterval(() => { if (!S) return; if (!DRAG && !sheetOpen()) render(); else $('#clock').textContent = hm(now()) }, 30000)
 
+// ---------- Assistent Schneemann ----------
+// Liest dieselben Daten wie der Bildschirm (reactItems, tStat, Auswertung) und führt
+// Aktionen über run() aus, also genauso wie ein Tipp auf den Knopf.
+function sprachLage() {
+  const g = myGeb(), gs = Object.keys(GEB)
+  const kfLast = (x) => S.kf.filter((y) => y.sts[0] === x).pop()
+  return {
+    role: S.role, rolle: ROLE[S.role] || S.role, name: nm(meId()), nurLesen: S.role === 'ceo',
+    geb: S.role === 'gl' && g ? g : null,
+    standorte: gs.map((id) => ({ id, n: gn(id) })),
+    touren: S.tours.map((t) => ({ id: t.id, g: t.g, fa: nm(t.fa), art: t.art, phase: t.phase, stat: tStat(t)[1], erledigt: t.objs.filter((o) => o.st === 'erledigt').length, objekte: t.objs.length, gerufen: !!(t.ruf && t.ruf.stufe === 'einsatz' && t.ruf.antwort !== 'nein'), keineAntwort: !!noAnswer(t), absage: !!(t.ruf && t.ruf.antwort === 'nein') })),
+    rek: S.rek.map((r) => ({ g: T(r.tour) ? T(r.tour).g : null, status: r.status })),
+    faelle: S.faelle.filter((c) => c.status === 'offen').map((c) => ({ typ: FTYP[c.typ], g: T(c.tour) ? T(c.tour).g : null, tour: c.tour, von: nm(c.by), note: c.note || '' })),
+    kontrolle: Object.fromEntries(gs.map((x) => { const k = kfLast(x); return [x, k ? { status: k.status, kf: nm(k.kf), done: kfDone(k), total: kfPts(k).length, belag: k.befund && k.befund.belag, emp: (k.befund && k.befund.emp) || [], note: (k.befund && k.befund.note) || '' } : null] })),
+    befunde: Object.fromEntries(S.kf.filter((k) => k.befund).map((k) => [k.id, { g: k.sts[0], emp: k.befund.emp.filter((id) => T(id) && (S.role !== 'gl' || (canRuf(T(id)) && !rufBlocked(T(id))))) }])),
+    ein: Object.fromEntries(gs.map((x) => [x, S.ein[x] ? S.ein[x].stufe : null])),
+    wetter: Object.fromEntries(gs.map((x) => [x, WXD[x] ? { temp: WXD[x].temp, cond: COND[WXD[x].cond] || WXD[x].cond, warn: alertsOf([x]).map((a) => a.headline_de) } : null])),
+    vors: S.vors.map((v) => ({ id: v.id, g: v.st, status: v.status, tours: v.tours })),
+    note: (sts) => evalE(liveE(), sts).note,
+    nm, tel: (id) => (P[id] && P[id].tel) || '',
+    meldungen: reactItems().map(([c, t, a, v]) => { const [act, arg] = a.split(':'); return { dringend: c !== 'info', text: t, act, arg: arg || '', voice: v || '' } }),
+  }
+}
+// Demo: erzeugt eine typische Meldung für die gerade gewählte Rolle, wie sie im Einsatz entsteht
+function demoEreignis() {
+  const g = myGeb() || Object.keys(GEB)[0], frei = S.tours.filter((t) => t.g === g && !rufBlocked(t) && !t.vors && t.fa !== NONE).slice(0, 2)
+  const cfg = { taet: 'beides', start: 'hub', zeit: 'sofort', nach: 'beides' }
+  if (frei.length && (S.role === 'el' || S.role === 'ceo')) {
+    const v = { id: uid('v'), st: g, by: ELOF[g], at: now(), tours: frei.map((t) => t.id), cfg, status: 'offen', antwort: null, src: 'el' }; S.vors.push(v); frei.forEach((t) => (t.vors = v.id))
+    log(`${nm(ELOF[g])} fragt Einsatz ${gn(g)} bei der Gebietsleitung an: ${v.tours.join(', ')} (Demo)`)
+  } else if (frei.length && !S.vors.some((v) => v.st === g && v.status === 'ja')) {
+    const v = { id: uid('v'), st: g, by: meId(), at: now(), tours: frei.map((t) => t.id), cfg, status: 'ja', antwort: { by: ELID(), at: now() }, src: 'el' }; S.vors.push(v); frei.forEach((t) => (t.vors = v.id))
+    log(`${nm(ELID())} stimmt Einsatz ${gn(g)} zu: ${v.tours.join(', ')} (Demo)`)
+  } else {
+    const t = S.tours.find((x) => x.g === g && x.fa !== NONE) || S.tours[0]; if (!t) return
+    S.faelle.push({ id: uid('c'), typ: 'hilfe', tour: t.id, obj: t.objs[0] ? t.objs[0].id : '', by: t.fa, foto: null, gps: 'kein GPS', note: 'Festgefahren', at: now(), status: 'offen', antwort: null })
+    log(`SOFORTHILFE ${nm(t.fa)} (${t.id}): Festgefahren (Demo)`)
+  }
+  render()
+}
+if (DEMO) A.demoEreignis = demoEreignis
+
 // ---------- Start ----------
 function connTxt(s) {
   const q = queueSize(), el = $('#conn')
@@ -909,6 +958,7 @@ async function neuLaden() { await ladeAlles(); build(); render() }
   window.addEventListener('offline', () => connTxt('off'))
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { flush(); neuLaden() } })
   render()
+  schneemann({ lage: sprachLage, run: (act, arg) => run(act, arg), closeSheet, demoEreignis: DEMO ? () => run('demoEreignis') : null })
   connTxt()
   wetterLaden()
   setInterval(wetterLaden, 15 * MIN)

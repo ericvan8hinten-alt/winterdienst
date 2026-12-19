@@ -1,0 +1,27 @@
+/* Assistent Schneemann: Knopf im Kopf der App und Leiste darunter */
+.who .snowbtn{margin-top:14px;display:inline-flex;align-items:center;gap:10px;border:1.5px solid #36557d;background:transparent;color:#fff;border-radius:999px;min-height:44px;padding:0 16px 0 10px;font-weight:700;font-size:14.5px}
+.who .snowbtn .ic{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--night2);font-size:17px}
+.who .snowbtn.on{background:#fff;color:var(--night);border-color:#fff}
+.who .snowbtn.on .ic{background:var(--orange);color:#1a0c03}
+.snow{max-width:520px;margin:0 auto;background:var(--night2);color:#f3f6fb;padding:14px 20px 16px;display:flex;flex-direction:column;gap:10px;position:relative;z-index:1}
+.snow[hidden]{display:none}
+.snowhead{display:flex;align-items:center;gap:10px}
+.snowhead b{flex:1;font-size:15px}
+.snow .dot{width:12px;height:12px;border-radius:50%;background:#7f93ad;flex:none}
+.snow[data-st=hoert] .dot{background:#5fd38b;animation:pulse 1.4s infinite}
+.snow[data-st=spricht] .dot{background:var(--orange);animation:pulse .7s infinite}
+.snow[data-st=frage] .dot{background:#f2c54b;animation:pulse 1s infinite}
+.snowx{border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:10px;min-height:38px;padding:0 12px;font-weight:700;font-size:14px}
+.snow .said{font-size:16px;font-weight:600;line-height:1.4}
+.snow .said:empty,.snow .heard:empty,.snow .snowhint:empty{display:none}
+.snow .heard{font-size:14px;color:#b9c7da}
+.snowans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.snowans[hidden]{display:none}
+.snowans .btn{padding:0 6px;background:rgba(255,255,255,.14);color:#fff}
+.snowans .btn.o{background:var(--orange);color:#1a0c03}
+.snowtype{display:flex;gap:6px}
+.snowtype input{flex:1;min-height:42px;border-radius:12px;border:0;padding:0 12px;font-size:15px;background:rgba(255,255,255,.95);color:#111827}
+.snowtype .btn{background:rgba(255,255,255,.14);color:#fff}
+.snow .snowhint{font-size:12.5px;color:#a9bad1}
+.snow>.btn.sm{background:rgba(255,255,255,.14);color:#fff;align-self:flex-start}
+.who .snowbtn[hidden]{display:none}
