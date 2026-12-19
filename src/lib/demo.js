@@ -234,6 +234,11 @@ async function rpc(name, args = {}) {
   if (name === 'anmeldung_abschliessen') {
     return { data: clone(db.tables.personen.find((p) => p.id === DEMO_PERSON.id) || DEMO_PERSON), error: null }
   }
+  if (name === 'sprache_setzen') {
+    const p = db.tables.personen.find((x) => x.id === DEMO_PERSON.id)
+    if (p) { p.sprache = args.s; save(db) } else DEMO_PERSON.sprache = args.s
+    return { data: null, error: null }
+  }
   if (name === 'patch_doc') {
     const tab = (db.tables[args.coll] = db.tables[args.coll] || [])
     const i = tab.findIndex((x) => x.id === args.doc_id)
