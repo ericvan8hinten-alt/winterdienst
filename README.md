@@ -48,6 +48,26 @@ Man ist dort als „Demo Admin“ angemeldet und kann im Menü jede Rolle annehm
 sie, Änderungen erscheinen im anderen Tab sofort. „Zurücksetzen“ in der orangen Leiste lädt die Beispieldaten neu.
 Lokal: `VITE_DEMO=1 npm run dev`. Der normale Build enthält den Demo-Code nicht.
 
+## Assistent Schneemann (Sprachbedienung)
+
+Für Einsatzleiter am Standort, Gebietsleitung und Geschäftsführung gibt es oben unter dem Namen den Knopf
+„Assistent Schneemann aktivieren“. Danach liest die App neue Meldungen vor („Achtung, neue Interaktion. Flocke meldet sich …“),
+schlägt den nächsten Schritt vor und nimmt die Antwort per Sprache an: Ja, Nein, Später, Wiederholen.
+Fragen gehen jederzeit, zum Beispiel „Wie viele Touren sind draußen?“, „Welche Touren sind draußen?“,
+„Wer hat nicht geantwortet?“, „Wie läuft Tour S 2?“, „Was liegt an?“, „Wie ist der Befund?“, „Wetter?“, „Reklamationen?“.
+„Schneemann aus“ beendet ihn.
+
+- Er liest dieselben Meldungen wie die roten und blauen Hinweise oben auf dem Bildschirm und führt Entscheidungen
+  über dieselben Knöpfe und Formulare aus (Zustimmen, Nein mit Grund, Ausrufen, Einsatz vorbereiten, Empfehlung senden).
+  Das Protokoll sieht genauso aus wie bei Bedienung per Finger.
+- Die Geschäftsführung bekommt nur Auskunft, er ändert für sie nichts.
+- Headset: per Bluetooth mit dem Handy verbinden, der Browser nimmt das Mikrofon, das das Handy gewählt hat.
+- Spracherkennung braucht Chrome, Edge oder Safari. In anderen Browsern liest er vor, Fragen werden eingetippt.
+- Der Bildschirm bleibt an, solange er aktiv ist. Mit gesperrtem Handy hört kein Browser zu.
+- Im Demo-Modus erzeugt „Demo: Testmeldung auslösen“ eine typische Meldung für die gewählte Rolle.
+
+Code: `src/einsatz/schneemann.js`. Die Anbindung an die App steht in `src/einsatz/app.js` unter „Assistent Schneemann“.
+
 ## Abläufe im Einsatz (Auszug)
 
 - **Fahrer-Auftrag:** Einsatzleiter oder Gebietsleitung legen beim Ruf Tätigkeit, Start, Beladen, Nachbereitung
