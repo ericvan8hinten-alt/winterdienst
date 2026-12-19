@@ -4,6 +4,7 @@
 import { anmelden, abmelden, fsrc, bilderLaden, hochladen, fotoVerkleinern, gps, sb, KEYPFX, DEMO } from '../lib/sb.js'
 import { schneemann, schneemannRolle, hinweiseStumm } from './schneemann.js'
 import { D, ladeAlles, live, diffSync, insert, upsert, hooks, flush, queueSize } from './daten.js'
+import { SPRACHEN, sprache, spracheInfo, spracheSetzen, bildschirmUebersetzen, beiSprachwechsel, sprachLeiste } from '../lib/i18n.js'
 
 const MIN = 6e4
 const $ = (s) => document.querySelector(s)
@@ -667,6 +668,17 @@ document.addEventListener('change', async (e) => {
   } catch (x) { const s2 = $('#kfUpl'); if (s2) { s2.className = 'upl bad'; s2.textContent = 'Foto konnte nicht hochgeladen werden. Netz prüfen und erneut versuchen.' } }
 })
 
+// ---------- Sprache ----------
+// Die Sprache wird an der Person gespeichert (gilt dann auf jedem Gerät) und auf dem Gerät gemerkt.
+function spracheSpeichern(id) {
+  if (ME) ME.sprache = id
+  sb.rpc('sprache_setzen', { s: id }).then(({ error }) => { if (error) console.warn('Sprache nicht gespeichert:', error.message) }, () => {})
+}
+function spracheKnopf() { const e = $('#langShort'); if (e) e.textContent = spracheInfo().kurz }
+bildschirmUebersetzen()
+spracheKnopf()
+beiSprachwechsel(spracheKnopf)
+
 // ---------- Aktionen ----------
 const A = {
   close: () => closeSheet(),
@@ -674,11 +686,16 @@ const A = {
     const roles = ME.rolle === 'admin' ? [['el', 'Gebietsleitung', Object.keys(P).filter((k) => P[k].r === 'el').map((k) => [k, nm(k)])], ['gl', 'Einsatzleiter am Standort', Object.keys(GEB).map((g) => [ELOF[g], nm(ELOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['kf', 'Kontrollfahrer', Object.keys(GEB).map((g) => [KFOF[g], nm(KFOF[g]) + ' · ' + gn(g)]).filter(([k]) => k !== NONE)], ['fa', 'Fahrer', S.tours.filter((t) => t.fa !== NONE).map((t) => [t.fa, nm(t.fa) + ' · ' + t.id + ' · ' + gn(t.g)])], ['ez', 'Einsatzzentrale', Object.keys(P).filter((k) => P[k].r === 'ez').map((k) => [k, nm(k)])], ['ws', 'Werkstatt', Object.keys(P).filter((k) => P[k].r === 'ws').map((k) => [k, nm(k)])], ['ceo', 'Geschäftsführung (nur Information)', (() => { const c = Object.keys(P).filter((k) => P[k].r === 'ceo').map((k) => [k, nm(k)]); return c.length ? c : [[ME.id, 'Gesamtlage ansehen']] })()]] : []
     sheet('Menü', `<div class="card"><b>${esc(ME.name)}</b><span class="muted">${esc(ROLE[RC[ME.rolle]] || ME.rolle)}${ME.standort ? ' · ' + esc(gn(ME.standort)) : ''} · angemeldet mit ${esc(ME.tel || '')}</span></div>`
       + (roles.length ? `<div><span class="lbl">Ansicht als (nur für Administratoren, zum Testen)</span>${roles.map(([r, l, ps]) => ps.length ? `<div style="margin-bottom:12px"><span class="lbl">${l}</span><div class="list">${ps.map(([id, t]) => `<button class="rcard${meId() === id && S.role === r ? ' on' : ''}" data-act="pick" data-arg="${r}|${id}"><b>${esc(t)}</b><span>›</span></button>`).join('')}</div></div>` : '').join('')}</div>` : '')
+      + `<div><span class="lbl">Sprache</span><div class="chips" translate="no">${SPRACHEN.map((l) => `<button type="button" class="chip${l.id === sprache() ? ' on' : ''}" data-act="spracheWahl" data-arg="${l.id}" lang="${l.id}">${esc(l.name)}</button>`).join('')}</div></div>`
       + `<div><span class="lbl">Bestätigen durch</span><div class="chips">${chip('conf', 'slide', 'Schieben', U.confirm === 'slide')}${chip('conf', 'tap', 'Tippen', U.confirm === 'tap')}</div></div>`
       + (['admin', 'tourenplanung', 'gebietsleitung'].includes(ME.rolle) ? `<a class="btn" style="display:grid;place-items:center;text-decoration:none" href="backoffice.html">Backoffice öffnen</a>` : '')
       + `<button class="btn" data-act="logout">Abmelden</button><p class="muted">Beta-Version · Fragen und Fehler bitte direkt an die Verwaltung.</p>`)
   },
   logout() { abmelden() },
+  sprache() {
+    sheet('Sprache', `<div class="list langlist">${SPRACHEN.map((l) => `<button class="rcard${l.id === sprache() ? ' on' : ''}" data-act="spracheWahl" data-arg="${l.id}" translate="no" lang="${l.id}" dir="${l.rtl ? 'rtl' : 'ltr'}"><b>${esc(l.name)}</b><span>${l.id === sprache() ? '✓' : ''}</span></button>`).join('')}</div><p class="muted">Gilt für dich auf jedem Gerät. Die Sprache gilt auch für Schneemann.</p>`)
+  },
+  spracheWahl(id) { closeSheet(); if (id === sprache()) return; spracheSetzen(id); spracheSpeichern(id); render(); toast('Sprache gewählt') },
   pick(a) { if (ME.rolle !== 'admin') return; const [r, id] = a.split('|'); S.role = r; if (r === 'gl') S.gl = id; if (r === 'kf') S.kfp = id; if (r === 'fa') S.fa = id; if (r === 'ws') S.wsp = id; if (r === 'el') { S.elp = id; U.elTab = 'lage' } if (r === 'ez') S.ezp = id; if (r === 'ceo') S.ceop = id; U.role = r; U.sel = { gl: S.gl, kfp: S.kfp, fa: S.fa, wsp: S.wsp, elp: S.elp, ezp: S.ezp, ceop: S.ceop }; saveU(); closeSheet(); popShown = null; render(); window.scrollTo(0, 0) },
   elTab(a) { U.elTab = a; saveU(); render() },
   verlauf() { sheet('Verlauf', `<div class="hist">${S.log.map((l) => `<div>${esc(l.text)}<small>${new Date(l.at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${hm(l.at)}</small></div>`).join('')}</div><p class="muted">Der vollständige Verlauf steht im Backoffice unter Protokoll.</p>`) },
@@ -1183,7 +1200,10 @@ function onRemote() { clearTimeout(rt); rt = setTimeout(() => { build(); softRen
 async function neuLaden() { await ladeAlles(); build(); render() }
 
 ;(async () => {
-  ME = await anmelden($('#loginRoot'), { titel: 'Winterdienst' })
+  ME = await anmelden($('#loginRoot'), { titel: 'Winterdienst', sprachwahl: sprachLeiste })
+  // Sprache gehört zur Person: gespeicherte Wahl übernehmen, sonst die Wahl von der Anmeldeseite speichern
+  if (ME.sprache && ME.sprache !== sprache()) spracheSetzen(ME.sprache)
+  else if (!ME.sprache && sprache() !== 'de') spracheSpeichern(sprache())
   $('#loginRoot').innerHTML = '<div class="lade">Lade Daten …</div>'
   hooks({
     onErr: (err, q) => { toast(/42501|Berechtigung|eigene Tour/.test((err.code || '') + err.message) ? 'Dafür fehlt dir die Berechtigung.' : 'Speichern fehlgeschlagen: ' + err.message, null, null, null, true); neuLaden() },

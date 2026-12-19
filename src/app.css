@@ -144,3 +144,25 @@ input[type=range]{width:100%;accent-color:var(--orange);height:34px}
 .sbd .auftrag li{background:var(--panel)}.sbd .auftrag li b{color:var(--mute)}
 .hero .auftrag li span{color:#fff}
 .swipe .auftrag li,.sbd .auftrag li{background:var(--panel)}.swipe .auftrag li b,.sbd .auftrag li b{color:var(--mute)}.swipe .auftrag li span,.sbd .auftrag li span{color:var(--ink)}
+
+/* Sprache: Knopf oben in der Kopfzeile, Leiste auf der Anmeldeseite */
+.langbtn{border:0;background:var(--night2);color:#fff;border-radius:12px;min-height:44px;min-width:44px;padding:0 10px;font-weight:700;font-size:14px;display:flex;align-items:center;gap:6px}
+.langbtn svg{width:20px;height:20px}
+.lsprache{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:440px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top,0px)) 24px 0}
+.lsprache button{border:1.5px solid var(--line);background:var(--panel);color:inherit;border-radius:999px;min-height:44px;padding:0 16px;font-weight:700;font-size:15px}
+.lsprache button[aria-pressed=true]{background:var(--orange);border-color:var(--orange);color:#1a0c03}
+.lsprache+div .login{padding-top:24px}
+.langlist .rcard b{font-size:19px}
+
+/* Arabisch: von rechts nach links */
+[dir=rtl] body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,"Noto Sans Arabic",sans-serif}
+[dir=rtl] .react,[dir=rtl] .tile,[dir=rtl] .plate,[dir=rtl] .lage,[dir=rtl] .sugg .btn,[dir=rtl] .kfrow,[dir=rtl] .stc,[dir=rtl] .rcard,[dir=rtl] .fc th,[dir=rtl] .fc td{text-align:right}
+[dir=rtl] .fc td.r,[dir=rtl] .fc th.r{text-align:left}
+[dir=rtl] .hist{border-left:0;padding-left:0;border-right:3px solid var(--line);padding-right:12px}
+[dir=rtl] .swipe .stamp{right:auto;left:18px;transform:rotate(-8deg)}
+[dir=rtl] .toast{padding:10px 18px 10px 12px}
+/* Schieben zum Bestätigen bleibt links nach rechts, so wie der Knopf sich bewegt */
+[dir=rtl] .slide{direction:ltr}
+[dir=rtl] .slide span{direction:rtl}
+/* Telefonnummern, Uhrzeiten und Codes bleiben links nach rechts */
+[dir=rtl] input[type=tel],[dir=rtl] input[type=time],[dir=rtl] #lcode{direction:ltr;text-align:right}

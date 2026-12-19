@@ -46,9 +46,11 @@ create table if not exists personen (
   notiz text,
   auth_user_id uuid unique references auth.users(id) on delete set null,
   registriert_at timestamptz,
+  sprache text,                     -- Sprache der Einsatz-App: de, en, tr, ar (leer = Deutsch)
   changed_at timestamptz default now(),
   changed_by text
 );
+alter table personen add column if not exists sprache text;
 
 create table if not exists kunden (
   id text primary key,
@@ -298,6 +300,16 @@ begin
   return p;
 end $$;
 
+-- Jede Person wählt ihre Sprache in der App selbst (nur die eigene Zeile, nur diese Spalte)
+create or replace function sprache_setzen(s text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if s is null or s not in ('de','en','tr','ar') then
+    raise exception 'Unbekannte Sprache';
+  end if;
+  update personen set sprache = s where auth_user_id = auth.uid() and aktiv;
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 6. Änderungen im laufenden Einsatz
 -- ---------------------------------------------------------------------
@@ -438,6 +450,8 @@ create policy anhaengen on nachweise for insert to authenticated with check ((se
 
 grant execute on function patch_doc(text, text, jsonb, text[]) to authenticated;
 grant execute on function anmeldung_abschliessen() to authenticated;
+grant execute on function sprache_setzen(text) to authenticated;
+revoke execute on function sprache_setzen(text) from anon;
 grant execute on function einsatz_abschliessen(text) to authenticated;
 revoke execute on function patch_doc(text, text, jsonb, text[]) from anon;
 revoke execute on function einsatz_abschliessen(text) from anon;

@@ -43,7 +43,8 @@ function loginErr(e) {
 
 // Zeigt den Anmeldebildschirm, bis die Person angemeldet und freigeschaltet ist.
 // Gibt die Person aus der Tabelle "personen" zurück.
-export async function anmelden(root, { titel = 'Winterdienst' } = {}) {
+// sprachwahl: Funktion, die über dem Anmeldeformular eine Sprachwahl einfügt (nur Einsatz-App)
+export async function anmelden(root, { titel = 'Winterdienst', sprachwahl = null } = {}) {
   if (DEMO) {
     await demoBereit()
     demoLeiste()
@@ -59,6 +60,7 @@ export async function anmelden(root, { titel = 'Winterdienst' } = {}) {
     const p = await personLaden()
     if (p) return p
   }
+  const leiste = sprachwahl ? sprachwahl(root) : null
   return new Promise((resolve) => {
     let phone = ''
     const step1 = (msg = '') => {
@@ -114,6 +116,7 @@ export async function anmelden(root, { titel = 'Winterdienst' } = {}) {
           await sb.auth.signOut()
           return step1(loginErr(e2 || 'Kein aktiver Zugang'))
         }
+        if (leiste) leiste.remove()
         resolve(p)
       }
     }

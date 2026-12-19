@@ -48,6 +48,21 @@ Man ist dort als „Demo Admin“ angemeldet und kann im Menü jede Rolle annehm
 sie, Änderungen erscheinen im anderen Tab sofort. „Zurücksetzen“ in der orangen Leiste lädt die Beispieldaten neu.
 Lokal: `VITE_DEMO=1 npm run dev`. Der normale Build enthält den Demo-Code nicht.
 
+## Sprachen (Deutsch, Englisch, Türkisch, Arabisch)
+
+Jede Person wechselt die Sprache selbst über den Weltkugel-Knopf oben in der Kopfzeile (neben dem Menü),
+im Menü oder schon auf der Anmeldeseite. Die Sprachen stehen dort in ihrer eigenen Schrift (Deutsch, English,
+Türkçe, العربية), damit man sie auch ohne Deutschkenntnisse findet. Arabisch läuft von rechts nach links.
+Die Wahl wird an der Person gespeichert (`personen.sprache`, Funktion `sprache_setzen`) und gilt auf jedem Gerät.
+Dafür `supabase/schema.sql` einmal neu ausführen.
+
+- Die App ist weiter auf Deutsch geschrieben. `src/lib/i18n.js` übersetzt die Bildschirmtexte beim Anzeigen,
+  die Übersetzungen stehen in `src/lib/texte.js` (eine Zeile je Text). Fehlt eine Zeile, bleibt der Text deutsch.
+- Schneemann spricht und hört in der gewählten Sprache. Was er hört, wird vorher ins Deutsche übertragen
+  (`src/lib/hoeren.js`), danach versteht er dieselben Stichwörter wie immer.
+- Nicht übersetzt werden Eingaben von Personen (Notizen, Hinweise, Reklamationstexte), Namen, Adressen und
+  Stammdaten aus dem Backoffice. Das Backoffice selbst bleibt deutsch.
+
 ## Assistent Schneemann (Sprachbedienung)
 
 Für alle Rollen gibt es oben unter dem Namen den Knopf

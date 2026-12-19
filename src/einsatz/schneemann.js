@@ -9,6 +9,7 @@
 // und Lautsprecher gewählt hat. Mit gesperrtem Bildschirm hört kein Browser zu, deshalb hält
 // der Assistent den Bildschirm wach, solange er aktiv ist.
 import './schneemann.css'
+import { t as uebersetze, sprache, spracheInfo, zuDeutsch, deText, beiSprachwechsel } from '../lib/i18n.js'
 
 // Alle Rollen, jede mit ihren eigenen Abläufen: Einsatzleiter am Standort (Standortleitung), Gebietsleitung,
 // Geschäftsführung, Fahrer, Kontrollfahrer, Einsatzzentrale, Werkstatt
@@ -77,13 +78,23 @@ const norm = (s) => String(s || '').toLowerCase().replace(/ß/g, 'ss').normalize
 let stimme = null
 function stimmeWaehlen() {
   if (!kannSprechen) return
-  const vs = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang))
-  stimme = vs.find((v) => /de-DE/i.test(v.lang) && /google|anna|petra|helena|katja|markus/i.test(v.name)) || vs.find((v) => /de-DE/i.test(v.lang)) || vs[0] || null
+  // Stimme in der gewählten Sprache (Deutsch, Englisch, Türkisch, Arabisch)
+  const sr = spracheInfo().sr, kurz = sr.slice(0, 2)
+  const vs = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().replace('_', '-').startsWith(kurz))
+  const genau = (v) => v.lang.toLowerCase().replace('_', '-') === sr.toLowerCase()
+  stimme = (kurz === 'de' ? vs.find((v) => genau(v) && /google|anna|petra|helena|katja|markus/i.test(v.name)) : null) || vs.find((v) => genau(v) && /google|natural|premium|enhanced/i.test(v.name)) || vs.find(genau) || vs[0] || null
 }
 if (kannSprechen) { stimmeWaehlen(); speechSynthesis.onvoiceschanged = stimmeWaehlen }
+// Sprache gewechselt: neue Stimme, Spracherkennung in der neuen Sprache neu starten
+beiSprachwechsel(() => {
+  if (kannSprechen) { stimmeWaehlen(); if (spricht) speechSynthesis.cancel() }
+  if (rec) { const alt = rec; rec = null; hoert = false; try { alt.onend = null; alt.abort() } catch (e) {} }
+  if (on && !spricht) hoerenStart()
+})
 
 function sagen(text, { merken = true } = {}) {
-  const t = sprechText(text)
+  // Schneemann denkt deutsch, gesprochen wird in der gewählten Sprache
+  const t = sprechText(sprache() === 'de' ? text : uebersetze(String(text)))
   if (merken) letzteAnsage = t
   zeigeGesagt(t)
   if (!kannSprechen || !on) return Promise.resolve()
@@ -92,7 +103,7 @@ function sagen(text, { merken = true } = {}) {
     hoerenStopp()
     status()
     const u = new SpeechSynthesisUtterance(t)
-    u.lang = 'de-DE'
+    u.lang = spracheInfo().sr
     if (stimme) u.voice = stimme
     u.rate = tempo
     let fertig = false
@@ -143,7 +154,7 @@ function hoerenStart() {
   try {
     if (!rec) {
       rec = new SR()
-      rec.lang = 'de-DE'
+      rec.lang = spracheInfo().sr
       rec.continuous = true
       rec.interimResults = true
       rec.maxAlternatives = 1
@@ -216,8 +227,9 @@ function antwort(r) {
   f.resolve(r)
 }
 
-function verstehen(roh) {
-  let t = norm(roh)
+function verstehen(roh, { deutsch = false } = {}) {
+  // Gehörtes zuerst ins Deutsche übertragen, dann wie immer verstehen
+  let t = norm(deutsch ? roh : zuDeutsch(roh))
   if (!t) return
   zeigeGehoert(roh)
   const angesprochen = /\b(schneemann|schnee mann)\b/.test(t)
@@ -466,7 +478,7 @@ function tourenAus(t, ids) {
 // ---------- Formular auf dem Bildschirm bedienen ----------
 // Alles, was Schneemann einträgt, passiert sichtbar im selben Formular wie per Finger.
 const chipAn = (g) => $s(`#sheet [data-chip="${g}"].on`)
-const chipText = (g) => (chipAn(g) ? chipAn(g).textContent.trim() : '')
+const chipText = (g) => (chipAn(g) ? deText(chipAn(g)).trim() : '')
 function chipSetzen(g, v) {
   const c = $s(`#sheet [data-chip="${g}"][data-val="${v}"]`)
   if (c && !c.classList.contains('on')) c.click()
@@ -485,13 +497,13 @@ function tourenSetzen(ids) {
   document.querySelectorAll('#sheet .check input:not(:disabled)').forEach((i) => { i.checked = ids.includes(i.value) })
   $s('#sheet .sbd').dispatchEvent(new Event('change', { bubbles: true }))
 }
-const zusammenfassung = () => ($s('#rufSum') ? $s('#rufSum').textContent : '')
-const toastText = () => { const t = $s('#toast.on span'); return t ? t.textContent : '' }
+const zusammenfassung = () => ($s('#rufSum') ? deText($s('#rufSum')) : '')
+const toastText = () => { const t = $s('#toast.on span'); return t ? deText(t) : '' }
 async function ergebnis(ok) {
   await warte(30)
   if (sheetOffen()) {
     const e = $s('#sheet #err')
-    return sagen((e && e.textContent) || 'Das ging nicht. Bitte am Bildschirm prüfen.')
+    return sagen((e && deText(e)) || 'Das ging nicht. Bitte am Bildschirm prüfen.')
   }
   return sagen(toastText() ? toastText() + '.' : ok)
 }
@@ -612,12 +624,12 @@ async function auswahlDialog(key, feldId, was, act, arg, ok) {
   if (!sel || !sel.options.length) { api.closeSheet(); return sagen(`Kein ${was} frei. Bitte am Bildschirm entscheiden.`) }
   const opts = [...sel.options]
   for (;;) {
-    const cur = sel.options[sel.selectedIndex].textContent.split('·')[0].trim()
+    const cur = deText(sel.options[sel.selectedIndex]).split('·')[0].trim()
     const r = await ask(`${was}: ${cur}?`, {
       key, hilfe: `Ja, oder einen anderen ${was} nennen.`,
       parse: (t) => {
         if (JA.test(t)) return { ja: true }
-        const o = opts.find((x) => norm(x.textContent).split(' ').some((w) => w.length > 2 && t.split(' ').includes(w)))
+        const o = opts.find((x) => norm(deText(x)).split(' ').some((w) => w.length > 2 && t.split(' ').includes(w)))
         if (o) return { v: o.value }
         if (/^(andere|nachste|weiter)/.test(t)) return { next: true }
         if (NEIN.test(t)) return { nein: true }
@@ -893,14 +905,14 @@ async function wahlDialog(sel, key, text, filter) {
   const knoepfe = () => [...document.querySelectorAll(sel + ' button[data-act]')].filter((b) => (filter ? filter(b) : true))
   const bs = knoepfe()
   if (!bs.length) return sagen(text)
-  const labels = bs.map((b) => b.textContent.trim())
+  const labels = bs.map((b) => deText(b).trim())
   let frageText, parse
   if (bs.length === 1) { frageText = labels[0] + '?'; parse = (t) => (JA.test(t) ? { i: 0 } : jaNein(t)) }
   else if (bs.length === 2 && /^ja/i.test(labels[0])) { frageText = ''; parse = (t) => (JA.test(t) ? { i: 0 } : NEIN.test(t) ? { i: 1 } : SPAETER.test(t) ? { spaeter: true } : null) }
   else { frageText = labels.map((l, i) => `${i + 1}: ${l}`).join('. ') + '.'; parse = (t) => wahl(t, labels) || (SPAETER.test(t) ? { spaeter: true } : null) }
   const r = await ask(text + ' ' + frageText, { key, parse, hilfe: bs.length > 2 ? 'Nummer oder Stichwort.' : 'Ja oder nein?' })
   if (r.i == null) return erledigtNicht(r)
-  const b = knoepfe().find((x) => x.textContent.trim() === labels[r.i])
+  const b = knoepfe().find((x) => deText(x).trim() === labels[r.i])
   if (!b) return sagen('Hat sich erledigt.')
   b.click()
   await warte(50)
@@ -1018,7 +1030,7 @@ function bauen() {
   p.hidden = true
   p.setAttribute('aria-label', 'Assistent Schneemann')
   p.innerHTML = `<div class="snowhead"><span class="dot" aria-hidden="true"></span><b id="snowSt">Schneemann</b><button type="button" class="snowx" id="snowOff">Beenden</button></div>
-    <p class="said" id="snowSaid"></p><p class="heard" id="snowHeard"></p>
+    <p class="said" id="snowSaid"></p><p class="heard" id="snowHeard" translate="no"></p>
     <div class="snowans" id="snowAns" hidden><button type="button" class="btn o sm" data-sn="ja">Ja</button><button type="button" class="btn sm" data-sn="nein">Nein</button><button type="button" class="btn sm" data-sn="spaeter">Später</button><button type="button" class="btn sm" data-sn="nochmal">Nochmal</button></div>
     <form class="snowtype" id="snowForm"><input id="snowIn" type="text" placeholder="Tippen, z. B. Wie viele Touren sind draußen?" aria-label="An Schneemann" autocomplete="off"><button class="btn sm" type="submit">Senden</button></form>
     <div class="snowtempo" role="group" aria-label="Sprechtempo"><span>Tempo</span>${TEMPI.map(([v, l]) => `<button type="button" data-tempo="${v}" aria-pressed="${+v === tempo}">${l}</button>`).join('')}</div>
@@ -1037,7 +1049,7 @@ function bauen() {
   ui.ans.onclick = (e) => {
     const b = e.target.closest('[data-sn]')
     if (!b) return
-    verstehen({ ja: 'ja', nein: 'nein', spaeter: 'später', nochmal: 'wiederholen' }[b.dataset.sn])
+    verstehen({ ja: 'ja', nein: 'nein', spaeter: 'später', nochmal: 'wiederholen' }[b.dataset.sn], { deutsch: true })
   }
   p.querySelector('.snowtempo').onclick = (e) => {
     const b = e.target.closest('[data-tempo]')
@@ -1058,7 +1070,7 @@ function bauen() {
   }
 }
 function zeigeGesagt(t) { if (ui.said) ui.said.textContent = t }
-function zeigeGehoert(t) { if (ui.heard) ui.heard.textContent = t ? 'Du: ' + t : '' }
+function zeigeGehoert(t) { if (ui.heard) ui.heard.textContent = t ? uebersetze('Du:') + ' ' + t : '' }
 function status() {
   if (!ui.btn) return
   ui.btn.setAttribute('aria-pressed', String(on))
@@ -1122,8 +1134,8 @@ function aus(sagenOk) {
   schlange = []
   if (kannSprechen) speechSynthesis.cancel()
   if (sagenOk && kannSprechen) {
-    const u = new SpeechSynthesisUtterance('Schneemann aus.')
-    u.lang = 'de-DE'
+    const u = new SpeechSynthesisUtterance(uebersetze('Schneemann aus.'))
+    u.lang = spracheInfo().sr
     u.rate = tempo
     if (stimme) u.voice = stimme
     speechSynthesis.speak(u)
